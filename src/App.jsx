@@ -22,6 +22,8 @@ import {
   Play,
   Sparkles,
   Trash2,
+  Pencil,
+  RotateCcw,
 } from 'lucide-react'
 import { supabase } from './lib/supabase'
 
@@ -88,13 +90,20 @@ export default function App() {
   })
   const [selectedDay, setSelectedDay] = useState(null)
 
-  // Task UI
+  // Task UI (создание и редактирование)
   const [taskFilter, setTaskFilter] = useState('today')
   const [showAddModal, setShowAddModal] = useState(false)
   const [newTaskTitle, setNewTaskTitle] = useState('')
   const [newTaskDate, setNewTaskDate] = useState(todayStr)
   const [newTaskTime, setNewTaskTime] = useState('')
   const [newTaskDeadline, setNewTaskDeadline] = useState(false)
+
+  const [editingTask, setEditingTask] = useState(null)
+
+  // Cycle UI (редактирование и добавление вручную)
+  const [editingCycle, setEditingCycle] = useState(null)
+  const [showCycleModal, setShowCycleModal] = useState(false)
+  const [cycleForm, setCycleForm] = useState({ start_date: todayStr, end_date: '' })
 
   // Relax UI (Web Audio API)
   const [activeSounds, setActiveSounds] = useState({})
@@ -181,7 +190,7 @@ export default function App() {
     setIsLocked(false)
   }
 
-  // ---- PIN-код (простой локальный хэш для удобства) ----
+  // ---- PIN-код ----
   const simpleHash = (str) => btoa(`aray_${str}_pin`)
   const handlePinPress = (digit) => {
     if (pinInput.length >= 4) return
@@ -219,7 +228,7 @@ export default function App() {
     }
   }
 
-  // ---- Расчёт цикла ----
+  // ---- Расчёт и CRUD цикла ----
   const avgCycleLen = useMemo(() => {
     if (cycles.length < 2) return 28
     const diffs = []
@@ -252,24 +261,87 @@ export default function App() {
   const toggleCycle = async () => {
     const userId = session.user.id
     if (activeCycle) {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('cycles')
         .update({ end_date: todayStr })
         .eq('id', activeCycle.id)
         .select()
         .single()
+      if (error) return alert('Ошибка завершения цикла: ' + error.message)
       if (data) setCycles((prev) => prev.map((c) => (c.id === data.id ? data : c)))
     } else {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('cycles')
         .insert({ user_id: userId, start_date: todayStr })
         .select()
         .single()
-      if (data) setCycles((prev) => [data, ...prev])
+      if (error) return alert('Ошибка старта цикла: ' + error.message)
+      if (data) setCycles((prev) => [data, ...prev].sort((a, b) => (a.start_date < b.start_date ? 1 : -1)))
     }
   }
 
-  // ---- Переопределение смены ----
+  const openNewCycleModal = () => {
+    setEditingCycle(null)
+    setCycleForm({ start_date: todayStr, end_date: '' })
+    setShowCycleModal(true)
+  }
+
+  const openEditCycleModal = (cycle) => {
+    setEditingCycle(cycle)
+    setCycleForm({
+      start_date: cycle.start_date || todayStr,
+      end_date: cycle.end_date || '',
+    })
+    setShowCycleModal(true)
+  }
+
+  const saveCycleForm = async (e) => {
+    e.preventDefault()
+    if (!cycleForm.start_date) return
+    if (cycleForm.end_date && cycleForm.end_date < cycleForm.start_date) {
+      return alert('Дата окончания не может быть раньше даты начала.')
+    }
+    const payload = {
+      start_date: cycleForm.start_date,
+      end_date: cycleForm.end_date || null,
+    }
+
+    if (editingCycle) {
+      const { data, error } = await supabase
+        .from('cycles')
+        .update(payload)
+        .eq('id', editingCycle.id)
+        .select()
+        .single()
+      if (error) return alert('Ошибка сохранения цикла: ' + error.message)
+      setCycles((prev) =>
+        prev.map((c) => (c.id === editingCycle.id ? data : c)).sort((a, b) => (a.start_date < b.start_date ? 1 : -1))
+      )
+    } else {
+      const { data, error } = await supabase
+        .from('cycles')
+        .insert({ ...payload, user_id: session.user.id })
+        .select()
+        .single()
+      if (error) return alert('Ошибка добавления цикла: ' + error.message)
+      setCycles((prev) => [data, ...prev].sort((a, b) => (a.start_date < b.start_date ? 1 : -1)))
+    }
+    setShowCycleModal(false)
+    setEditingCycle(null)
+  }
+
+  const deleteCycle = async (cycleId) => {
+    if (!confirm('Удалить эту запись цикла?')) return
+    const { error } = await supabase.from('cycles').delete().eq('id', cycleId)
+    if (error) return alert('Ошибка удаления цикла: ' + error.message)
+    setCycles((prev) => prev.filter((c) => c.id !== cycleId))
+    if (editingCycle?.id === cycleId) {
+      setShowCycleModal(false)
+      setEditingCycle(null)
+    }
+  }
+
+  // ---- Переопределение смены и сброс ----
   const toggleDayOverride = async (dateStr, newStatus) => {
     const userId = session.user.id
     const row = {
@@ -278,19 +350,34 @@ export default function App() {
       status: newStatus,
       hours: newStatus === 'work' ? settings.shift_hours : 0,
     }
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('work_overrides')
       .upsert(row, { onConflict: 'user_id,work_date' })
       .select()
       .single()
+    if (error) return alert('Ошибка обновления дня: ' + error.message)
     if (data) setOverrides((prev) => ({ ...prev, [dateStr]: data }))
   }
 
-  // ---- Задачи ----
+  const resetDayOverride = async (dateStr) => {
+    const { error } = await supabase
+      .from('work_overrides')
+      .delete()
+      .eq('user_id', session.user.id)
+      .eq('work_date', dateStr)
+    if (error) return alert('Ошибка сброса дня: ' + error.message)
+    setOverrides((prev) => {
+      const copy = { ...prev }
+      delete copy[dateStr]
+      return copy
+    })
+  }
+
+  // ---- Задачи (создание, редактирование, перенос, удаление) ----
   const addTask = async (e) => {
     e.preventDefault()
     if (!newTaskTitle.trim()) return
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('tasks')
       .insert({
         user_id: session.user.id,
@@ -302,6 +389,7 @@ export default function App() {
       })
       .select()
       .single()
+    if (error) return alert('Ошибка добавления задачи: ' + error.message)
     if (data) setTasks((prev) => [data, ...prev])
     setNewTaskTitle('')
     setNewTaskTime('')
@@ -309,9 +397,43 @@ export default function App() {
     setShowAddModal(false)
   }
 
+  const openEditTask = (task) => {
+    setEditingTask({
+      id: task.id,
+      title: task.title || '',
+      due_date: task.due_date || '',
+      due_time: task.due_time ? task.due_time.slice(0, 5) : '',
+      is_deadline: !!task.is_deadline,
+      status: task.status || 'todo',
+    })
+  }
+
+  const saveEditedTask = async (e) => {
+    e.preventDefault()
+    if (!editingTask || !editingTask.title.trim()) return
+    const isDone = editingTask.status === 'done'
+    const patch = {
+      title: editingTask.title.trim(),
+      due_date: editingTask.due_date || null,
+      due_time: editingTask.due_time || null,
+      is_deadline: !!editingTask.is_deadline,
+      status: editingTask.status,
+      completed_at: isDone ? new Date().toISOString() : null,
+    }
+    const { data, error } = await supabase
+      .from('tasks')
+      .update(patch)
+      .eq('id', editingTask.id)
+      .select()
+      .single()
+    if (error) return alert('Ошибка сохранения задачи: ' + error.message)
+    if (data) setTasks((prev) => prev.map((t) => (t.id === data.id ? data : t)))
+    setEditingTask(null)
+  }
+
   const toggleTaskDone = async (task) => {
     const nextStatus = task.status === 'done' ? 'todo' : 'done'
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('tasks')
       .update({
         status: nextStatus,
@@ -320,12 +442,13 @@ export default function App() {
       .eq('id', task.id)
       .select()
       .single()
+    if (error) return alert('Ошибка статуса задачи: ' + error.message)
     if (data) setTasks((prev) => prev.map((t) => (t.id === data.id ? data : t)))
   }
 
   const postponeTask = async (task) => {
     const nextDate = addDays(task.due_date || todayStr, 1)
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('tasks')
       .update({
         due_date: nextDate,
@@ -334,19 +457,24 @@ export default function App() {
       .eq('id', task.id)
       .select()
       .single()
+    if (error) return alert('Ошибка переноса задачи: ' + error.message)
     if (data) setTasks((prev) => prev.map((t) => (t.id === data.id ? data : t)))
   }
 
   const deleteTask = async (taskId) => {
-    await supabase.from('tasks').delete().eq('id', taskId)
+    if (!confirm('Удалить эту задачу?')) return
+    const { error } = await supabase.from('tasks').delete().eq('id', taskId)
+    if (error) return alert('Ошибка удаления задачи: ' + error.message)
     setTasks((prev) => prev.filter((t) => t.id !== taskId))
+    if (editingTask?.id === taskId) setEditingTask(null)
   }
 
   // ---- Настройки ----
   const saveSettings = async (patch) => {
     const next = { ...settings, ...patch, user_id: session.user.id }
     setSettings(next)
-    await supabase.from('user_settings').upsert(next)
+    const { error } = await supabase.from('user_settings').upsert(next)
+    if (error) alert('Ошибка сохранения настроек: ' + error.message)
   }
 
   // ---- Экспорт JSON и ICS ----
@@ -492,7 +620,6 @@ export default function App() {
   const doneCount = tasks.filter((t) => t.status === 'done').length
   const overdueCount = tasks.filter((t) => t.status !== 'done' && t.due_date && t.due_date < todayStr).length
 
-  // ---- Экран загрузки ----
   if (authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#faf7f5] text-purple-700 font-medium">
@@ -501,7 +628,6 @@ export default function App() {
     )
   }
 
-  // ---- Экран входа ----
   if (!session) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-gradient-to-b from-purple-50 via-[#faf7f5] to-[#faf7f5]">
@@ -557,7 +683,6 @@ export default function App() {
     )
   }
 
-  // ---- Экран PIN-кода ----
   if (isLocked) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-gradient-to-b from-purple-100/60 to-[#faf7f5]">
@@ -658,16 +783,24 @@ export default function App() {
                   Ср. длина: {avgCycleLen} дн. · прогноз примерный, не для контрацепции
                 </p>
               </div>
-              <button
-                onClick={toggleCycle}
-                className={`shrink-0 px-4 py-2.5 rounded-2xl text-xs font-semibold transition ${
-                  activeCycle
-                    ? 'bg-purple-100 text-purple-800'
-                    : 'bg-purple-600 text-white'
-                }`}
-              >
-                {activeCycle ? 'Завершить' : 'Начался'}
-              </button>
+              <div className="flex flex-col gap-1.5 shrink-0">
+                <button
+                  onClick={toggleCycle}
+                  className={`px-4 py-2.5 rounded-2xl text-xs font-semibold transition ${
+                    activeCycle ? 'bg-purple-100 text-purple-800' : 'bg-purple-600 text-white'
+                  }`}
+                >
+                  {activeCycle ? 'Завершить' : 'Начался'}
+                </button>
+                {latestCycle && (
+                  <button
+                    onClick={() => openEditCycleModal(latestCycle)}
+                    className="px-3 py-1.5 rounded-xl text-[11px] font-medium bg-stone-100 text-stone-600 flex items-center justify-center gap-1"
+                  >
+                    <Pencil className="w-3 h-3" /> Изменить
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="bg-white rounded-3xl p-5 border border-stone-100 shadow-sm">
@@ -682,20 +815,20 @@ export default function App() {
                   {todayTasks.map((t) => (
                     <div
                       key={t.id}
-                      onClick={() => toggleTaskDone(t)}
-                      className="flex items-center gap-3 p-3 rounded-2xl bg-stone-50 active:bg-purple-50 cursor-pointer"
+                      className="flex items-center gap-3 p-3 rounded-2xl bg-stone-50"
                     >
-                      <div
-                        className={`w-5 h-5 rounded-lg border flex items-center justify-center ${
+                      <button
+                        onClick={() => toggleTaskDone(t)}
+                        className={`w-5 h-5 rounded-lg border flex items-center justify-center shrink-0 ${
                           t.status === 'done'
                             ? 'bg-purple-600 border-purple-600 text-white'
                             : 'border-stone-300 bg-white'
                         }`}
                       >
                         {t.status === 'done' && <Check className="w-3.5 h-3.5" />}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className={`text-sm truncate ${t.status === 'done' ? 'line-through text-stone-400' : ''}`}>
+                      </button>
+                      <div className="flex-1 min-w-0" onClick={() => openEditTask(t)}>
+                        <p className={`text-sm truncate cursor-pointer ${t.status === 'done' ? 'line-through text-stone-400' : ''}`}>
                           {t.title}
                         </p>
                         {(t.due_time || t.is_deadline) && (
@@ -705,6 +838,13 @@ export default function App() {
                           </p>
                         )}
                       </div>
+                      <button
+                        onClick={() => openEditTask(t)}
+                        className="p-1.5 text-stone-400 hover:text-purple-700"
+                        title="Редактировать"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -759,9 +899,10 @@ export default function App() {
                     }`}
                   >
                     <span>{Number(dateStr.slice(8))}</span>
-                    <div className="flex gap-1 mt-0.5">
+                    <div className="flex items-center gap-1 mt-0.5">
                       {fact && <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-600" />}
                       {hasTask && <span className="w-1.5 h-1.5 rounded-full bg-purple-600" />}
+                      {ws.manual && <span className="w-1 h-1 rounded-full bg-amber-500" />}
                     </div>
                   </button>
                 )
@@ -779,7 +920,7 @@ export default function App() {
                 <i className="w-2.5 h-2.5 rounded border border-dashed border-fuchsia-400 inline-block" /> Прогноз
               </span>
               <span className="flex items-center gap-1">
-                <i className="w-2 h-2 rounded-full bg-purple-600 inline-block" /> Задача
+                <i className="w-2 h-2 rounded-full bg-amber-500 inline-block" /> Ручная правка
               </span>
             </div>
           </div>
@@ -838,6 +979,7 @@ export default function App() {
                         {t.due_date && (
                           <span className="flex items-center gap-1">
                             <Clock className="w-3 h-3" /> {t.due_date}
+                            {t.due_time ? ` · ${t.due_time.slice(0, 5)}` : ''}
                           </span>
                         )}
                         {t.is_deadline && <span className="text-rose-600 font-semibold">Дедлайн</span>}
@@ -845,6 +987,13 @@ export default function App() {
                       </div>
                     </div>
                     <div className="flex gap-1">
+                      <button
+                        onClick={() => openEditTask(t)}
+                        title="Редактировать"
+                        className="p-1.5 text-stone-400 hover:text-purple-700"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
                       {t.status !== 'done' && (
                         <button
                           onClick={() => postponeTask(t)}
@@ -856,6 +1005,7 @@ export default function App() {
                       )}
                       <button
                         onClick={() => deleteTask(t.id)}
+                        title="Удалить"
                         className="p-1.5 text-stone-300 hover:text-rose-500"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -968,8 +1118,64 @@ export default function App() {
               </div>
             </div>
 
+            {/* История и редактирование цикла */}
+            <div className="bg-white rounded-3xl p-5 border border-stone-100 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-sm">История цикла</h3>
+                <button
+                  onClick={openNewCycleModal}
+                  className="px-3 py-1.5 rounded-xl bg-purple-50 text-purple-700 text-xs font-semibold"
+                >
+                  + Запись
+                </button>
+              </div>
+              {cycles.length === 0 ? (
+                <p className="text-xs text-stone-400">Записей цикла пока нет.</p>
+              ) : (
+                <div className="space-y-2">
+                  {cycles.map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between p-3 rounded-2xl bg-stone-50 text-xs"
+                    >
+                      <div>
+                        <p className="font-semibold text-stone-800">
+                          {c.start_date} — {c.end_date ? c.end_date : 'идёт'}
+                        </p>
+                      </div>
+                      <div className="flex gap-1">
+                        <button
+                          onClick={() => openEditCycleModal(c)}
+                          className="p-1.5 rounded-lg bg-white border border-stone-200 text-stone-700 hover:text-purple-700"
+                          title="Изменить"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => deleteCycle(c.id)}
+                          className="p-1.5 rounded-lg bg-white border border-stone-200 text-rose-500"
+                          title="Удалить"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="bg-white rounded-3xl p-5 border border-stone-100 space-y-4">
-              <h3 className="font-semibold text-sm">Настройки графика 21/21</h3>
+              <h3 className="font-semibold text-sm">Профиль и график 21/21</h3>
+              <div>
+                <label className="text-xs text-stone-500">Имя в приветствии</label>
+                <input
+                  type="text"
+                  value={settings.display_name || ''}
+                  onChange={(e) => saveSettings({ display_name: e.target.value })}
+                  className="w-full mt-1 rounded-xl border border-stone-200 px-3 py-2 text-sm"
+                />
+              </div>
               <div>
                 <label className="text-xs text-stone-500">Дата начала вахты</label>
                 <input
@@ -1077,7 +1283,7 @@ export default function App() {
       {selectedDay && (
         <div className="fixed inset-0 bg-black/30 flex items-end justify-center z-40" onClick={() => setSelectedDay(null)}>
           <div
-            className="bg-white w-full max-w-md rounded-t-3xl p-5 space-y-4"
+            className="bg-white w-full max-w-md rounded-t-3xl p-5 space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -1104,6 +1310,14 @@ export default function App() {
                 Поставить выходной
               </button>
             </div>
+            {overrides[selectedDay] && (
+              <button
+                onClick={() => resetDayOverride(selectedDay)}
+                className="w-full py-2.5 rounded-2xl bg-amber-50 text-amber-800 text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Сбросить к графику 21/21
+              </button>
+            )}
             <button
               onClick={() => {
                 setNewTaskDate(selectedDay)
@@ -1168,6 +1382,148 @@ export default function App() {
             >
               Сохранить
             </button>
+          </form>
+        </div>
+      )}
+
+      {/* Модалка редактирования задачи */}
+      {editingTask && (
+        <div className="fixed inset-0 bg-black/30 flex items-end justify-center z-50" onClick={() => setEditingTask(null)}>
+          <form
+            onSubmit={saveEditedTask}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-t-3xl p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold">Редактировать задачу</h3>
+              <button type="button" onClick={() => setEditingTask(null)}>
+                <X className="w-5 h-5 text-stone-400" />
+              </button>
+            </div>
+            <input
+              autoFocus
+              required
+              value={editingTask.title}
+              onChange={(e) => setEditingTask((p) => ({ ...p, title: e.target.value }))}
+              className="w-full rounded-2xl border border-stone-200 px-4 py-3 text-sm"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="date"
+                value={editingTask.due_date}
+                onChange={(e) => setEditingTask((p) => ({ ...p, due_date: e.target.value }))}
+                className="rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+              />
+              <input
+                type="time"
+                value={editingTask.due_time}
+                onChange={(e) => setEditingTask((p) => ({ ...p, due_time: e.target.value }))}
+                className="rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-sm text-stone-600">
+                <input
+                  type="checkbox"
+                  checked={editingTask.is_deadline}
+                  onChange={(e) => setEditingTask((p) => ({ ...p, is_deadline: e.target.checked }))}
+                  className="accent-purple-600 w-4 h-4"
+                />
+                Дедлайн
+              </label>
+              <label className="flex items-center gap-2 text-sm text-stone-600">
+                <input
+                  type="checkbox"
+                  checked={editingTask.status === 'done'}
+                  onChange={(e) =>
+                    setEditingTask((p) => ({ ...p, status: e.target.checked ? 'done' : 'todo' }))
+                  }
+                  className="accent-purple-600 w-4 h-4"
+                />
+                Выполнена
+              </label>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => deleteTask(editingTask.id)}
+                className="px-4 py-3 rounded-2xl bg-rose-50 text-rose-600 text-sm font-semibold"
+              >
+                Удалить
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm"
+              >
+                Сохранить
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Модалка добавления / редактирования цикла */}
+      {showCycleModal && (
+        <div
+          className="fixed inset-0 bg-black/30 flex items-end justify-center z-50"
+          onClick={() => {
+            setShowCycleModal(false)
+            setEditingCycle(null)
+          }}
+        >
+          <form
+            onSubmit={saveCycleForm}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-t-3xl p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold">{editingCycle ? 'Изменить запись цикла' : 'Новая запись цикла'}</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCycleModal(false)
+                  setEditingCycle(null)
+                }}
+              >
+                <X className="w-5 h-5 text-stone-400" />
+              </button>
+            </div>
+            <div>
+              <label className="text-xs text-stone-500">Дата начала</label>
+              <input
+                type="date"
+                required
+                value={cycleForm.start_date}
+                onChange={(e) => setCycleForm((p) => ({ ...p, start_date: e.target.value }))}
+                className="w-full mt-1 rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-stone-500">Дата окончания (пусто, если ещё идёт)</label>
+              <input
+                type="date"
+                value={cycleForm.end_date}
+                onChange={(e) => setCycleForm((p) => ({ ...p, end_date: e.target.value }))}
+                className="w-full mt-1 rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+              />
+            </div>
+            <div className="flex gap-2 pt-1">
+              {editingCycle && (
+                <button
+                  type="button"
+                  onClick={() => deleteCycle(editingCycle.id)}
+                  className="px-4 py-3 rounded-2xl bg-rose-50 text-rose-600 text-sm font-semibold"
+                >
+                  Удалить
+                </button>
+              )}
+              <button
+                type="submit"
+                className="flex-1 py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm"
+              >
+                Сохранить
+              </button>
+            </div>
           </form>
         </div>
       )}
