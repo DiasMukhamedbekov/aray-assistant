@@ -82,25 +82,83 @@ export default function App() {
   const [overrides, setOverrides] = useState({})
   const [tasks, setTasks] = useState([])
 
-  // Calendar UI
+  // Theme
   const todayStr = toISO(new Date())
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      return localStorage.getItem('aray_theme') || 'system'
+    } catch {
+      return 'system'
+    }
+  })
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  )
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (e) => setSystemDark(e.matches)
+    setSystemDark(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  const isDark = themeMode === 'dark' || (themeMode === 'system' && systemDark)
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark)
+    const metaTheme = document.querySelector('meta[name="theme-color"]')
+    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#120f17' : '#7c3aed')
+    try {
+      localStorage.setItem('aray_theme', themeMode)
+    } catch {}
+  }, [isDark, themeMode])
+
+  // Удобные стили тем (работают в Tailwind v4 без доп. конфигов)
+  const ui = useMemo(
+    () => ({
+      appBg: isDark ? 'bg-[#120f17] text-[#f3eff8]' : 'bg-[#faf7f5] text-stone-800',
+      card: isDark
+        ? 'bg-[#1c1724] border-[#332942] text-[#f3eff8]'
+        : 'bg-white border-stone-100 text-stone-800',
+      cardPurple: isDark
+        ? 'bg-[#1c1724] border-[#3b2d52] text-[#f3eff8]'
+        : 'bg-white border-purple-100 text-stone-800',
+      subtle: isDark ? 'bg-[#262030] text-[#e5def2]' : 'bg-stone-50 text-stone-700',
+      input: isDark
+        ? 'bg-[#251f30] border-[#3c314f] text-[#f3eff8] placeholder:text-[#8c81a1]'
+        : 'bg-white border-stone-200 text-stone-800 placeholder:text-stone-400',
+      muted: isDark ? 'text-[#a99fb9]' : 'text-stone-400',
+      mutedSoft: isDark ? 'text-[#bfb5cf]' : 'text-stone-500',
+      accentText: isDark ? 'text-purple-300' : 'text-purple-700',
+      accentBadge: isDark ? 'bg-purple-950/80 text-purple-200' : 'bg-purple-50 text-purple-700',
+      nav: isDark
+        ? 'bg-[#17131f]/95 border-[#332942]'
+        : 'bg-white/95 border-purple-100',
+      sheet: isDark ? 'bg-[#1c1724] text-[#f3eff8]' : 'bg-white text-stone-800',
+    }),
+    [isDark]
+  )
+
+  // Calendar UI
   const [calMonth, setCalMonth] = useState(() => {
     const d = new Date()
     return new Date(d.getFullYear(), d.getMonth(), 1)
   })
   const [selectedDay, setSelectedDay] = useState(null)
 
-  // Task UI (создание и редактирование)
+  // Task UI
   const [taskFilter, setTaskFilter] = useState('today')
   const [showAddModal, setShowAddModal] = useState(false)
   const [newTaskTitle, setNewTaskTitle] = useState('')
   const [newTaskDate, setNewTaskDate] = useState(todayStr)
   const [newTaskTime, setNewTaskTime] = useState('')
   const [newTaskDeadline, setNewTaskDeadline] = useState(false)
-
   const [editingTask, setEditingTask] = useState(null)
 
-  // Cycle UI (редактирование и добавление вручную)
+  // Cycle UI
   const [editingCycle, setEditingCycle] = useState(null)
   const [showCycleModal, setShowCycleModal] = useState(false)
   const [cycleForm, setCycleForm] = useState({ start_date: todayStr, end_date: '' })
@@ -373,7 +431,7 @@ export default function App() {
     })
   }
 
-  // ---- Задачи (создание, редактирование, перенос, удаление) ----
+  // ---- Задачи ----
   const addTask = async (e) => {
     e.preventDefault()
     if (!newTaskTitle.trim()) return
@@ -622,21 +680,27 @@ export default function App() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#faf7f5] text-purple-700 font-medium">
-        Загрузка…
+      <div className={`min-h-screen flex items-center justify-center font-medium ${ui.appBg}`}>
+        <span className={ui.accentText}>Загрузка…</span>
       </div>
     )
   }
 
   if (!session) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-gradient-to-b from-purple-50 via-[#faf7f5] to-[#faf7f5]">
-        <div className="w-full max-w-sm bg-white rounded-3xl p-7 shadow-sm border border-purple-100">
+      <div
+        className={`min-h-screen flex flex-col items-center justify-center px-6 ${
+          isDark
+            ? 'bg-gradient-to-b from-[#231936] via-[#120f17] to-[#120f17]'
+            : 'bg-gradient-to-b from-purple-50 via-[#faf7f5] to-[#faf7f5]'
+        }`}
+      >
+        <div className={`w-full max-w-sm rounded-3xl p-7 shadow-sm border ${ui.cardPurple}`}>
           <div className="w-12 h-12 rounded-2xl bg-purple-600 text-white flex items-center justify-center mb-4">
             <Sparkles className="w-6 h-6" />
           </div>
-          <h1 className="text-2xl font-bold text-stone-800">Привет, Арай</h1>
-          <p className="text-sm text-stone-500 mt-1 mb-6">
+          <h1 className="text-2xl font-bold">Привет, Арай</h1>
+          <p className={`text-sm mt-1 mb-6 ${ui.mutedSoft}`}>
             {isSignUp ? 'Создайте личный аккаунт' : 'Войдите, чтобы открыть календарь и задачи'}
           </p>
 
@@ -647,7 +711,7 @@ export default function App() {
               placeholder="Почта (email)"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-2xl bg-stone-50 border border-stone-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400"
+              className={`w-full rounded-2xl border px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400 ${ui.input}`}
             />
             <input
               type="password"
@@ -656,10 +720,10 @@ export default function App() {
               placeholder="Пароль"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-2xl bg-stone-50 border border-stone-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400"
+              className={`w-full rounded-2xl border px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400 ${ui.input}`}
             />
-            {authError && <p className="text-xs text-rose-600">{authError}</p>}
-            {authMsg && <p className="text-xs text-emerald-700">{authMsg}</p>}
+            {authError && <p className="text-xs text-rose-500">{authError}</p>}
+            {authMsg && <p className="text-xs text-emerald-500">{authMsg}</p>}
             <button
               type="submit"
               className="w-full rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-semibold py-3.5 text-sm transition"
@@ -674,7 +738,7 @@ export default function App() {
               setAuthError('')
               setAuthMsg('')
             }}
-            className="w-full text-center text-xs text-purple-700 font-medium mt-4"
+            className={`w-full text-center text-xs font-medium mt-4 ${ui.accentText}`}
           >
             {isSignUp ? 'Уже есть аккаунт? Войти' : 'Первый раз? Создать аккаунт'}
           </button>
@@ -685,23 +749,33 @@ export default function App() {
 
   if (isLocked) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-gradient-to-b from-purple-100/60 to-[#faf7f5]">
+      <div
+        className={`min-h-screen flex flex-col items-center justify-center px-6 ${
+          isDark
+            ? 'bg-gradient-to-b from-[#231936] to-[#120f17]'
+            : 'bg-gradient-to-b from-purple-100/60 to-[#faf7f5]'
+        }`}
+      >
         <div className="w-12 h-12 rounded-2xl bg-purple-600 text-white flex items-center justify-center mb-4">
           <Lock className="w-6 h-6" />
         </div>
-        <h2 className="text-xl font-bold text-stone-800">Привет, {settings.display_name}</h2>
-        <p className="text-sm text-stone-500 mt-1 mb-6">Введите 4-значный PIN-код</p>
+        <h2 className="text-xl font-bold">Привет, {settings.display_name}</h2>
+        <p className={`text-sm mt-1 mb-6 ${ui.mutedSoft}`}>Введите 4-значный PIN-код</p>
         <div className="flex gap-3 mb-2">
           {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
               className={`w-3.5 h-3.5 rounded-full transition ${
-                pinInput.length > i ? 'bg-purple-600 scale-110' : 'bg-purple-200'
+                pinInput.length > i
+                  ? 'bg-purple-500 scale-110'
+                  : isDark
+                  ? 'bg-[#3b2d52]'
+                  : 'bg-purple-200'
               }`}
             />
           ))}
         </div>
-        {pinError && <p className="text-xs text-rose-600 mb-3">{pinError}</p>}
+        {pinError && <p className="text-xs text-rose-500 mb-3">{pinError}</p>}
         <div className="grid grid-cols-3 gap-3 mt-4 w-64">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map((k, idx) =>
             k === '' ? (
@@ -710,7 +784,7 @@ export default function App() {
               <button
                 key={idx}
                 onClick={() => (k === '⌫' ? setPinInput((p) => p.slice(0, -1)) : handlePinPress(k))}
-                className="h-16 rounded-2xl bg-white border border-purple-100 text-xl font-semibold text-stone-800 active:bg-purple-50"
+                className={`h-16 rounded-2xl border text-xl font-semibold active:opacity-80 ${ui.cardPurple}`}
               >
                 {k}
               </button>
@@ -740,14 +814,14 @@ export default function App() {
   })
 
   return (
-    <div className="min-h-screen bg-[#faf7f5] text-stone-800 pb-24 max-w-md mx-auto relative">
+    <div className={`min-h-screen pb-24 max-w-md mx-auto relative transition-colors ${ui.appBg}`}>
       {/* Шапка */}
       <header className="px-5 pt-6 pb-3 flex items-center justify-between">
         <div>
-          <p className="text-xs text-purple-600 font-medium">Личный помощник</p>
+          <p className={`text-xs font-medium ${ui.accentText}`}>Личный помощник</p>
           <h1 className="text-2xl font-bold tracking-tight">Привет, {settings.display_name}</h1>
         </div>
-        {dataLoading && <span className="text-xs text-stone-400">Обновление…</span>}
+        {dataLoading && <span className={`text-xs ${ui.muted}`}>Обновление…</span>}
       </header>
 
       <main className="px-4 space-y-4">
@@ -766,20 +840,20 @@ export default function App() {
               </p>
             </div>
 
-            <div className="bg-white rounded-3xl p-5 border border-purple-100 shadow-sm flex items-center justify-between gap-3">
+            <div className={`rounded-3xl p-5 border shadow-sm flex items-center justify-between gap-3 ${ui.cardPurple}`}>
               <div>
-                <div className="flex items-center gap-1.5 text-purple-700 text-xs font-semibold">
+                <div className={`flex items-center gap-1.5 text-xs font-semibold ${ui.accentText}`}>
                   <Droplets className="w-4 h-4" />
                   <span>Цикл</span>
                 </div>
-                <p className="text-sm font-semibold text-stone-800 mt-1">
+                <p className="text-sm font-semibold mt-1">
                   {activeCycle
                     ? `Идёт с ${activeCycle.start_date}`
                     : nextCycleEstimate
                     ? `Примерно следующий: ${nextCycleEstimate}`
                     : 'Пока нет записей'}
                 </p>
-                <p className="text-[11px] text-stone-400 mt-0.5">
+                <p className={`text-[11px] mt-0.5 ${ui.muted}`}>
                   Ср. длина: {avgCycleLen} дн. · прогноз примерный, не для контрацепции
                 </p>
               </div>
@@ -787,7 +861,11 @@ export default function App() {
                 <button
                   onClick={toggleCycle}
                   className={`px-4 py-2.5 rounded-2xl text-xs font-semibold transition ${
-                    activeCycle ? 'bg-purple-100 text-purple-800' : 'bg-purple-600 text-white'
+                    activeCycle
+                      ? isDark
+                        ? 'bg-purple-900/70 text-purple-100'
+                        : 'bg-purple-100 text-purple-800'
+                      : 'bg-purple-600 text-white'
                   }`}
                 >
                   {activeCycle ? 'Завершить' : 'Начался'}
@@ -795,7 +873,7 @@ export default function App() {
                 {latestCycle && (
                   <button
                     onClick={() => openEditCycleModal(latestCycle)}
-                    className="px-3 py-1.5 rounded-xl text-[11px] font-medium bg-stone-100 text-stone-600 flex items-center justify-center gap-1"
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${ui.subtle}`}
                   >
                     <Pencil className="w-3 h-3" /> Изменить
                   </button>
@@ -803,36 +881,35 @@ export default function App() {
               </div>
             </div>
 
-            <div className="bg-white rounded-3xl p-5 border border-stone-100 shadow-sm">
+            <div className={`rounded-3xl p-5 border shadow-sm ${ui.card}`}>
               <div className="flex items-center justify-between mb-3">
-                <h3 className="font-semibold text-stone-800">Задачи на сегодня</h3>
-                <span className="text-xs text-stone-400">{todayTasks.length}</span>
+                <h3 className="font-semibold">Задачи на сегодня</h3>
+                <span className={`text-xs ${ui.muted}`}>{todayTasks.length}</span>
               </div>
               {todayTasks.length === 0 ? (
-                <p className="text-sm text-stone-400 py-2">На сегодня задач нет — можно выдохнуть.</p>
+                <p className={`text-sm py-2 ${ui.muted}`}>На сегодня задач нет — можно выдохнуть.</p>
               ) : (
                 <div className="space-y-2">
                   {todayTasks.map((t) => (
-                    <div
-                      key={t.id}
-                      className="flex items-center gap-3 p-3 rounded-2xl bg-stone-50"
-                    >
+                    <div key={t.id} className={`flex items-center gap-3 p-3 rounded-2xl ${ui.subtle}`}>
                       <button
                         onClick={() => toggleTaskDone(t)}
                         className={`w-5 h-5 rounded-lg border flex items-center justify-center shrink-0 ${
                           t.status === 'done'
                             ? 'bg-purple-600 border-purple-600 text-white'
+                            : isDark
+                            ? 'border-[#4d3f66] bg-[#1c1724]'
                             : 'border-stone-300 bg-white'
                         }`}
                       >
                         {t.status === 'done' && <Check className="w-3.5 h-3.5" />}
                       </button>
                       <div className="flex-1 min-w-0" onClick={() => openEditTask(t)}>
-                        <p className={`text-sm truncate cursor-pointer ${t.status === 'done' ? 'line-through text-stone-400' : ''}`}>
+                        <p className={`text-sm truncate cursor-pointer ${t.status === 'done' ? `line-through ${ui.muted}` : ''}`}>
                           {t.title}
                         </p>
                         {(t.due_time || t.is_deadline) && (
-                          <p className="text-[11px] text-purple-600">
+                          <p className={`text-[11px] ${ui.accentText}`}>
                             {t.is_deadline ? 'Дедлайн ' : ''}
                             {t.due_time ? t.due_time.slice(0, 5) : ''}
                           </p>
@@ -840,7 +917,7 @@ export default function App() {
                       </div>
                       <button
                         onClick={() => openEditTask(t)}
-                        className="p-1.5 text-stone-400 hover:text-purple-700"
+                        className={`p-1.5 ${ui.muted} hover:text-purple-500`}
                         title="Редактировать"
                       >
                         <Pencil className="w-4 h-4" />
@@ -855,26 +932,26 @@ export default function App() {
 
         {/* ВКЛАДКА: КАЛЕНДАРЬ */}
         {tab === 'calendar' && (
-          <div className="bg-white rounded-3xl p-4 border border-purple-100 shadow-sm">
+          <div className={`rounded-3xl p-4 border shadow-sm ${ui.cardPurple}`}>
             <div className="flex items-center justify-between mb-4">
               <button
                 onClick={() => setCalMonth(new Date(year, month - 1, 1))}
-                className="p-2 rounded-xl hover:bg-purple-50"
+                className={`p-2 rounded-xl ${isDark ? 'hover:bg-[#262030]' : 'hover:bg-purple-50'}`}
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
-              <h2 className="font-bold text-stone-800">
+              <h2 className="font-bold">
                 {MONTHS_RU[month]} {year}
               </h2>
               <button
                 onClick={() => setCalMonth(new Date(year, month + 1, 1))}
-                className="p-2 rounded-xl hover:bg-purple-50"
+                className={`p-2 rounded-xl ${isDark ? 'hover:bg-[#262030]' : 'hover:bg-purple-50'}`}
               >
                 <ChevronRight className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-7 gap-1 text-center text-[11px] text-stone-400 mb-2">
+            <div className={`grid grid-cols-7 gap-1 text-center text-[11px] mb-2 ${ui.muted}`}>
               {WEEKDAYS_RU.map((w) => (
                 <div key={w}>{w}</div>
               ))}
@@ -893,34 +970,40 @@ export default function App() {
                     key={dateStr}
                     onClick={() => setSelectedDay(dateStr)}
                     className={`h-11 rounded-2xl flex flex-col items-center justify-center relative text-sm transition ${
-                      ws.isWork ? 'bg-purple-100/70 text-purple-900' : 'bg-stone-50 text-stone-600'
-                    } ${isToday ? 'ring-2 ring-purple-600 font-bold' : ''} ${
+                      ws.isWork
+                        ? isDark
+                          ? 'bg-purple-900/45 text-purple-100'
+                          : 'bg-purple-100/70 text-purple-900'
+                        : isDark
+                        ? 'bg-[#262030] text-[#b9afc9]'
+                        : 'bg-stone-50 text-stone-600'
+                    } ${isToday ? 'ring-2 ring-purple-500 font-bold' : ''} ${
                       est ? 'border border-dashed border-fuchsia-400' : ''
                     }`}
                   >
                     <span>{Number(dateStr.slice(8))}</span>
                     <div className="flex items-center gap-1 mt-0.5">
-                      {fact && <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-600" />}
-                      {hasTask && <span className="w-1.5 h-1.5 rounded-full bg-purple-600" />}
-                      {ws.manual && <span className="w-1 h-1 rounded-full bg-amber-500" />}
+                      {fact && <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-500" />}
+                      {hasTask && <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />}
+                      {ws.manual && <span className="w-1 h-1 rounded-full bg-amber-400" />}
                     </div>
                   </button>
                 )
               })}
             </div>
 
-            <div className="flex flex-wrap gap-3 mt-4 text-[11px] text-stone-500">
+            <div className={`flex flex-wrap gap-3 mt-4 text-[11px] ${ui.mutedSoft}`}>
               <span className="flex items-center gap-1">
-                <i className="w-2.5 h-2.5 rounded bg-purple-100 inline-block" /> Вахта
+                <i className={`w-2.5 h-2.5 rounded inline-block ${isDark ? 'bg-purple-900/70' : 'bg-purple-100'}`} /> Вахта
               </span>
               <span className="flex items-center gap-1">
-                <i className="w-2 h-2 rounded-full bg-fuchsia-600 inline-block" /> Цикл
+                <i className="w-2 h-2 rounded-full bg-fuchsia-500 inline-block" /> Цикл
               </span>
               <span className="flex items-center gap-1">
                 <i className="w-2.5 h-2.5 rounded border border-dashed border-fuchsia-400 inline-block" /> Прогноз
               </span>
               <span className="flex items-center gap-1">
-                <i className="w-2 h-2 rounded-full bg-amber-500 inline-block" /> Ручная правка
+                <i className="w-2 h-2 rounded-full bg-amber-400 inline-block" /> Ручная правка
               </span>
             </div>
           </div>
@@ -940,9 +1023,7 @@ export default function App() {
                   key={id}
                   onClick={() => setTaskFilter(id)}
                   className={`px-4 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap ${
-                    taskFilter === id
-                      ? 'bg-purple-600 text-white'
-                      : 'bg-white text-stone-600 border border-stone-100'
+                    taskFilter === id ? 'bg-purple-600 text-white' : `border ${ui.card}`
                   }`}
                 >
                   {label}
@@ -952,37 +1033,36 @@ export default function App() {
 
             <div className="space-y-2">
               {filteredTasks.length === 0 ? (
-                <div className="bg-white rounded-3xl p-6 text-center text-sm text-stone-400 border border-stone-100">
-                  В этом списке пока пусто
+                <div className={`rounded-3xl p-6 text-center text-sm border ${ui.card}`}>
+                  <span className={ui.muted}>В этом списке пока пусто</span>
                 </div>
               ) : (
                 filteredTasks.map((t) => (
-                  <div
-                    key={t.id}
-                    className="bg-white rounded-2xl p-4 border border-stone-100 flex items-start gap-3"
-                  >
+                  <div key={t.id} className={`rounded-2xl p-4 border flex items-start gap-3 ${ui.card}`}>
                     <button
                       onClick={() => toggleTaskDone(t)}
                       className={`mt-0.5 w-5 h-5 rounded-lg border flex items-center justify-center shrink-0 ${
                         t.status === 'done'
                           ? 'bg-purple-600 border-purple-600 text-white'
+                          : isDark
+                          ? 'border-[#4d3f66]'
                           : 'border-stone-300'
                       }`}
                     >
                       {t.status === 'done' && <Check className="w-3.5 h-3.5" />}
                     </button>
                     <div className="flex-1 min-w-0">
-                      <p className={`text-sm font-medium ${t.status === 'done' ? 'line-through text-stone-400' : ''}`}>
+                      <p className={`text-sm font-medium ${t.status === 'done' ? `line-through ${ui.muted}` : ''}`}>
                         {t.title}
                       </p>
-                      <div className="flex flex-wrap gap-2 mt-1 text-[11px] text-stone-400">
+                      <div className={`flex flex-wrap gap-2 mt-1 text-[11px] ${ui.muted}`}>
                         {t.due_date && (
                           <span className="flex items-center gap-1">
                             <Clock className="w-3 h-3" /> {t.due_date}
                             {t.due_time ? ` · ${t.due_time.slice(0, 5)}` : ''}
                           </span>
                         )}
-                        {t.is_deadline && <span className="text-rose-600 font-semibold">Дедлайн</span>}
+                        {t.is_deadline && <span className="text-rose-400 font-semibold">Дедлайн</span>}
                         {t.postponed_count > 0 && <span>Перенесено: {t.postponed_count}</span>}
                       </div>
                     </div>
@@ -990,7 +1070,7 @@ export default function App() {
                       <button
                         onClick={() => openEditTask(t)}
                         title="Редактировать"
-                        className="p-1.5 text-stone-400 hover:text-purple-700"
+                        className={`p-1.5 ${ui.muted} hover:text-purple-400`}
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
@@ -998,7 +1078,7 @@ export default function App() {
                         <button
                           onClick={() => postponeTask(t)}
                           title="Перенести на завтра"
-                          className="text-[11px] px-2.5 py-1.5 rounded-xl bg-purple-50 text-purple-700 font-medium"
+                          className={`text-[11px] px-2.5 py-1.5 rounded-xl font-medium ${ui.accentBadge}`}
                         >
                           +1 д.
                         </button>
@@ -1006,7 +1086,7 @@ export default function App() {
                       <button
                         onClick={() => deleteTask(t.id)}
                         title="Удалить"
-                        className="p-1.5 text-stone-300 hover:text-rose-500"
+                        className={`p-1.5 ${ui.muted} hover:text-rose-400`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1021,19 +1101,31 @@ export default function App() {
         {/* ВКЛАДКА: РЕЛАКС */}
         {tab === 'relax' && (
           <div className="space-y-4">
-            <div className="bg-gradient-to-br from-violet-100 to-purple-50 rounded-3xl p-5 border border-purple-100">
-              <h2 className="font-bold text-purple-900">Звуки природы</h2>
-              <p className="text-xs text-purple-700/80 mt-1">
+            <div
+              className={`rounded-3xl p-5 border ${
+                isDark
+                  ? 'bg-gradient-to-br from-[#2a1f3d] to-[#1d1729] border-[#3d2f57]'
+                  : 'bg-gradient-to-br from-violet-100 to-purple-50 border-purple-100'
+              }`}
+            >
+              <h2 className={`font-bold ${isDark ? 'text-purple-100' : 'text-purple-900'}`}>Звуки природы</h2>
+              <p className={`text-xs mt-1 ${isDark ? 'text-purple-200/80' : 'text-purple-700/80'}`}>
                 Мягкий фон прямо в браузере — работает без интернета и скачивания файлов.
               </p>
               <div className="flex items-center gap-2 mt-4 flex-wrap">
-                <span className="text-xs text-purple-800 font-medium">Таймер сна:</span>
+                <span className={`text-xs font-medium ${isDark ? 'text-purple-200' : 'text-purple-800'}`}>
+                  Таймер сна:
+                </span>
                 {[10, 20, 30].map((m) => (
                   <button
                     key={m}
                     onClick={() => startSleepTimer(m)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
-                      sleepTimer === m ? 'bg-purple-600 text-white' : 'bg-white text-purple-700'
+                      sleepTimer === m
+                        ? 'bg-purple-600 text-white'
+                        : isDark
+                        ? 'bg-[#1c1724] text-purple-200'
+                        : 'bg-white text-purple-700'
                     }`}
                   >
                     {m} мин
@@ -1061,26 +1153,30 @@ export default function App() {
                 return (
                   <div
                     key={key}
-                    className={`bg-white rounded-2xl p-4 border transition ${
-                      on ? 'border-purple-400 shadow-sm' : 'border-stone-100'
-                    }`}
+                    className={`rounded-2xl p-4 border transition ${
+                      on ? 'border-purple-500 shadow-sm' : ''
+                    } ${ui.card}`}
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${on ? 'bg-purple-600 text-white' : 'bg-purple-50 text-purple-600'}`}>
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                            on ? 'bg-purple-600 text-white' : ui.accentBadge
+                          }`}
+                        >
                           <Icon className="w-5 h-5" />
                         </div>
                         <span className="font-semibold text-sm">{label}</span>
                       </div>
                       <button
                         onClick={() => toggleSound(key)}
-                        className={`p-2.5 rounded-xl ${on ? 'bg-purple-100 text-purple-700' : 'bg-stone-100 text-stone-600'}`}
+                        className={`p-2.5 rounded-xl ${on ? ui.accentBadge : ui.subtle}`}
                       >
                         {on ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                       </button>
                     </div>
                     <div className="flex items-center gap-2 mt-3">
-                      <Volume2 className="w-4 h-4 text-stone-400" />
+                      <Volume2 className={`w-4 h-4 ${ui.muted}`} />
                       <input
                         type="range"
                         min="0"
@@ -1088,7 +1184,7 @@ export default function App() {
                         step="0.05"
                         value={volumes[key]}
                         onChange={(e) => changeVolume(key, Number(e.target.value))}
-                        className="w-full accent-purple-600"
+                        className="w-full accent-purple-500"
                       />
                     </div>
                   </div>
@@ -1102,58 +1198,79 @@ export default function App() {
         {tab === 'settings' && (
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-2">
-              <div className="bg-white rounded-2xl p-3 border border-purple-100 text-center">
-                <p className="text-[11px] text-stone-400">Цикл (ср.)</p>
-                <p className="text-lg font-bold text-purple-700">{avgCycleLen} дн.</p>
+              <div className={`rounded-2xl p-3 border text-center ${ui.cardPurple}`}>
+                <p className={`text-[11px] ${ui.muted}`}>Цикл (ср.)</p>
+                <p className={`text-lg font-bold ${ui.accentText}`}>{avgCycleLen} дн.</p>
               </div>
-              <div className="bg-white rounded-2xl p-3 border border-purple-100 text-center">
-                <p className="text-[11px] text-stone-400">Часы / мес</p>
-                <p className="text-lg font-bold text-purple-700">{monthHours} ч.</p>
+              <div className={`rounded-2xl p-3 border text-center ${ui.cardPurple}`}>
+                <p className={`text-[11px] ${ui.muted}`}>Часы / мес</p>
+                <p className={`text-lg font-bold ${ui.accentText}`}>{monthHours} ч.</p>
               </div>
-              <div className="bg-white rounded-2xl p-3 border border-purple-100 text-center">
-                <p className="text-[11px] text-stone-400">Задачи</p>
-                <p className="text-lg font-bold text-purple-700">
+              <div className={`rounded-2xl p-3 border text-center ${ui.cardPurple}`}>
+                <p className={`text-[11px] ${ui.muted}`}>Задачи</p>
+                <p className={`text-lg font-bold ${ui.accentText}`}>
                   {doneCount}/{overdueCount}
                 </p>
               </div>
             </div>
 
+            {/* Переключатель светлой / тёмной темы */}
+            <div className={`rounded-3xl p-5 border space-y-3 ${ui.card}`}>
+              <h3 className="font-semibold text-sm">Оформление</h3>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  ['light', 'Светлая'],
+                  ['dark', 'Тёмная'],
+                  ['system', 'Авто'],
+                ].map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setThemeMode(mode)}
+                    className={`py-2.5 rounded-2xl text-xs font-semibold transition ${
+                      themeMode === mode ? 'bg-purple-600 text-white' : ui.subtle
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* История и редактирование цикла */}
-            <div className="bg-white rounded-3xl p-5 border border-stone-100 space-y-3">
+            <div className={`rounded-3xl p-5 border space-y-3 ${ui.card}`}>
               <div className="flex items-center justify-between">
                 <h3 className="font-semibold text-sm">История цикла</h3>
                 <button
                   onClick={openNewCycleModal}
-                  className="px-3 py-1.5 rounded-xl bg-purple-50 text-purple-700 text-xs font-semibold"
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${ui.accentBadge}`}
                 >
                   + Запись
                 </button>
               </div>
               {cycles.length === 0 ? (
-                <p className="text-xs text-stone-400">Записей цикла пока нет.</p>
+                <p className={`text-xs ${ui.muted}`}>Записей цикла пока нет.</p>
               ) : (
                 <div className="space-y-2">
                   {cycles.map((c) => (
                     <div
                       key={c.id}
-                      className="flex items-center justify-between p-3 rounded-2xl bg-stone-50 text-xs"
+                      className={`flex items-center justify-between p-3 rounded-2xl text-xs ${ui.subtle}`}
                     >
-                      <div>
-                        <p className="font-semibold text-stone-800">
-                          {c.start_date} — {c.end_date ? c.end_date : 'идёт'}
-                        </p>
-                      </div>
+                      <p className="font-semibold">
+                        {c.start_date} — {c.end_date ? c.end_date : 'идёт'}
+                      </p>
                       <div className="flex gap-1">
                         <button
                           onClick={() => openEditCycleModal(c)}
-                          className="p-1.5 rounded-lg bg-white border border-stone-200 text-stone-700 hover:text-purple-700"
+                          className={`p-1.5 rounded-lg border ${ui.card}`}
                           title="Изменить"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => deleteCycle(c.id)}
-                          className="p-1.5 rounded-lg bg-white border border-stone-200 text-rose-500"
+                          className={`p-1.5 rounded-lg border text-rose-400 ${ui.card}`}
                           title="Удалить"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1165,38 +1282,38 @@ export default function App() {
               )}
             </div>
 
-            <div className="bg-white rounded-3xl p-5 border border-stone-100 space-y-4">
+            <div className={`rounded-3xl p-5 border space-y-4 ${ui.card}`}>
               <h3 className="font-semibold text-sm">Профиль и график 21/21</h3>
               <div>
-                <label className="text-xs text-stone-500">Имя в приветствии</label>
+                <label className={`text-xs ${ui.mutedSoft}`}>Имя в приветствии</label>
                 <input
                   type="text"
                   value={settings.display_name || ''}
                   onChange={(e) => saveSettings({ display_name: e.target.value })}
-                  className="w-full mt-1 rounded-xl border border-stone-200 px-3 py-2 text-sm"
+                  className={`w-full mt-1 rounded-xl border px-3 py-2 text-sm ${ui.input}`}
                 />
               </div>
               <div>
-                <label className="text-xs text-stone-500">Дата начала вахты</label>
+                <label className={`text-xs ${ui.mutedSoft}`}>Дата начала вахты</label>
                 <input
                   type="date"
                   value={settings.rotation_start_date || ''}
                   onChange={(e) => saveSettings({ rotation_start_date: e.target.value })}
-                  className="w-full mt-1 rounded-xl border border-stone-200 px-3 py-2 text-sm"
+                  className={`w-full mt-1 rounded-xl border px-3 py-2 text-sm ${ui.input}`}
                 />
               </div>
               <div>
-                <label className="text-xs text-stone-500">Длительность смены (часов)</label>
+                <label className={`text-xs ${ui.mutedSoft}`}>Длительность смены (часов)</label>
                 <input
                   type="number"
                   value={settings.shift_hours}
                   onChange={(e) => saveSettings({ shift_hours: Number(e.target.value) })}
-                  className="w-full mt-1 rounded-xl border border-stone-200 px-3 py-2 text-sm"
+                  className={`w-full mt-1 rounded-xl border px-3 py-2 text-sm ${ui.input}`}
                 />
               </div>
             </div>
 
-            <div className="bg-white rounded-3xl p-5 border border-stone-100 space-y-3">
+            <div className={`rounded-3xl p-5 border space-y-3 ${ui.card}`}>
               <h3 className="font-semibold text-sm">Защита и резервные копии</h3>
               <button
                 onClick={() => {
@@ -1206,7 +1323,7 @@ export default function App() {
                   else if (/^\d{4}$/.test(pin.trim())) saveSettings({ pin_enabled: true, pin_hash: simpleHash(pin.trim()) })
                   else alert('Нужно ровно 4 цифры')
                 }}
-                className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-purple-50 text-purple-800 text-sm font-medium"
+                className={`w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-medium ${ui.accentBadge}`}
               >
                 <span className="flex items-center gap-2">
                   <Lock className="w-4 h-4" /> PIN-код при входе
@@ -1216,21 +1333,21 @@ export default function App() {
 
               <button
                 onClick={exportJSON}
-                className="w-full flex items-center gap-2 px-4 py-3 rounded-2xl bg-stone-50 text-stone-700 text-sm font-medium"
+                className={`w-full flex items-center gap-2 px-4 py-3 rounded-2xl text-sm font-medium ${ui.subtle}`}
               >
                 <Download className="w-4 h-4" /> Экспорт резервной копии (JSON)
               </button>
 
               <button
                 onClick={exportICS}
-                className="w-full flex items-center gap-2 px-4 py-3 rounded-2xl bg-stone-50 text-stone-700 text-sm font-medium"
+                className={`w-full flex items-center gap-2 px-4 py-3 rounded-2xl text-sm font-medium ${ui.subtle}`}
               >
                 <CalendarIcon className="w-4 h-4" /> Добавить задачи в Календарь iPhone (.ics)
               </button>
 
               <button
                 onClick={handleLogout}
-                className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-rose-600 text-sm font-medium"
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-rose-400 text-sm font-medium"
               >
                 <LogOut className="w-4 h-4" /> Выйти из аккаунта
               </button>
@@ -1253,7 +1370,7 @@ export default function App() {
       )}
 
       {/* Нижняя навигация */}
-      <nav className="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur border-t border-purple-100 max-w-md mx-auto">
+      <nav className={`fixed bottom-0 inset-x-0 backdrop-blur border-t max-w-md mx-auto ${ui.nav}`}>
         <div className="grid grid-cols-5 py-2 pb-4">
           {[
             ['today', 'Сегодня', Home],
@@ -1268,7 +1385,7 @@ export default function App() {
                 key={id}
                 onClick={() => setTab(id)}
                 className={`flex flex-col items-center gap-1 text-[10px] font-medium ${
-                  active ? 'text-purple-700' : 'text-stone-400'
+                  active ? ui.accentText : ui.muted
                 }`}
               >
                 <Icon className="w-5 h-5" />
@@ -1281,22 +1398,19 @@ export default function App() {
 
       {/* Шторка дня в календаре */}
       {selectedDay && (
-        <div className="fixed inset-0 bg-black/30 flex items-end justify-center z-40" onClick={() => setSelectedDay(null)}>
-          <div
-            className="bg-white w-full max-w-md rounded-t-3xl p-5 space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div className="fixed inset-0 bg-black/50 flex items-end justify-center z-40" onClick={() => setSelectedDay(null)}>
+          <div className={`w-full max-w-md rounded-t-3xl p-5 space-y-3 ${ui.sheet}`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-lg">{selectedDay}</h3>
               <button onClick={() => setSelectedDay(null)}>
-                <X className="w-5 h-5 text-stone-400" />
+                <X className={`w-5 h-5 ${ui.muted}`} />
               </button>
             </div>
             <div className="flex gap-2">
               <button
                 onClick={() => toggleDayOverride(selectedDay, 'work')}
                 className={`flex-1 py-2.5 rounded-2xl text-xs font-semibold ${
-                  getWorkStatus(selectedDay).isWork ? 'bg-purple-600 text-white' : 'bg-stone-100 text-stone-700'
+                  getWorkStatus(selectedDay).isWork ? 'bg-purple-600 text-white' : ui.subtle
                 }`}
               >
                 Поставить вахту
@@ -1304,7 +1418,7 @@ export default function App() {
               <button
                 onClick={() => toggleDayOverride(selectedDay, 'off')}
                 className={`flex-1 py-2.5 rounded-2xl text-xs font-semibold ${
-                  !getWorkStatus(selectedDay).isWork ? 'bg-purple-600 text-white' : 'bg-stone-100 text-stone-700'
+                  !getWorkStatus(selectedDay).isWork ? 'bg-purple-600 text-white' : ui.subtle
                 }`}
               >
                 Поставить выходной
@@ -1313,7 +1427,7 @@ export default function App() {
             {overrides[selectedDay] && (
               <button
                 onClick={() => resetDayOverride(selectedDay)}
-                className="w-full py-2.5 rounded-2xl bg-amber-50 text-amber-800 text-xs font-semibold flex items-center justify-center gap-1.5"
+                className="w-full py-2.5 rounded-2xl bg-amber-500/15 text-amber-300 text-xs font-semibold flex items-center justify-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> Сбросить к графику 21/21
               </button>
@@ -1323,7 +1437,7 @@ export default function App() {
                 setNewTaskDate(selectedDay)
                 setShowAddModal(true)
               }}
-              className="w-full py-3 rounded-2xl bg-purple-50 text-purple-700 text-sm font-semibold"
+              className={`w-full py-3 rounded-2xl text-sm font-semibold ${ui.accentBadge}`}
             >
               + Добавить задачу на этот день
             </button>
@@ -1333,16 +1447,16 @@ export default function App() {
 
       {/* Модалка добавления задачи */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-black/30 flex items-end justify-center z-50" onClick={() => setShowAddModal(false)}>
+        <div className="fixed inset-0 bg-black/50 flex items-end justify-center z-50" onClick={() => setShowAddModal(false)}>
           <form
             onSubmit={addTask}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white w-full max-w-md rounded-t-3xl p-5 space-y-3"
+            className={`w-full max-w-md rounded-t-3xl p-5 space-y-3 ${ui.sheet}`}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold">Новая задача</h3>
               <button type="button" onClick={() => setShowAddModal(false)}>
-                <X className="w-5 h-5 text-stone-400" />
+                <X className={`w-5 h-5 ${ui.muted}`} />
               </button>
             </div>
             <input
@@ -1351,23 +1465,23 @@ export default function App() {
               placeholder="Что нужно сделать?"
               value={newTaskTitle}
               onChange={(e) => setNewTaskTitle(e.target.value)}
-              className="w-full rounded-2xl border border-stone-200 px-4 py-3 text-sm"
+              className={`w-full rounded-2xl border px-4 py-3 text-sm ${ui.input}`}
             />
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="date"
                 value={newTaskDate}
                 onChange={(e) => setNewTaskDate(e.target.value)}
-                className="rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+                className={`rounded-2xl border px-3 py-2.5 text-sm ${ui.input}`}
               />
               <input
                 type="time"
                 value={newTaskTime}
                 onChange={(e) => setNewTaskTime(e.target.value)}
-                className="rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+                className={`rounded-2xl border px-3 py-2.5 text-sm ${ui.input}`}
               />
             </div>
-            <label className="flex items-center gap-2 text-sm text-stone-600">
+            <label className={`flex items-center gap-2 text-sm ${ui.mutedSoft}`}>
               <input
                 type="checkbox"
                 checked={newTaskDeadline}
@@ -1376,10 +1490,7 @@ export default function App() {
               />
               Отметить как дедлайн
             </label>
-            <button
-              type="submit"
-              className="w-full py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm"
-            >
+            <button type="submit" className="w-full py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm">
               Сохранить
             </button>
           </form>
@@ -1388,16 +1499,16 @@ export default function App() {
 
       {/* Модалка редактирования задачи */}
       {editingTask && (
-        <div className="fixed inset-0 bg-black/30 flex items-end justify-center z-50" onClick={() => setEditingTask(null)}>
+        <div className="fixed inset-0 bg-black/50 flex items-end justify-center z-50" onClick={() => setEditingTask(null)}>
           <form
             onSubmit={saveEditedTask}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white w-full max-w-md rounded-t-3xl p-5 space-y-3"
+            className={`w-full max-w-md rounded-t-3xl p-5 space-y-3 ${ui.sheet}`}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold">Редактировать задачу</h3>
               <button type="button" onClick={() => setEditingTask(null)}>
-                <X className="w-5 h-5 text-stone-400" />
+                <X className={`w-5 h-5 ${ui.muted}`} />
               </button>
             </div>
             <input
@@ -1405,24 +1516,24 @@ export default function App() {
               required
               value={editingTask.title}
               onChange={(e) => setEditingTask((p) => ({ ...p, title: e.target.value }))}
-              className="w-full rounded-2xl border border-stone-200 px-4 py-3 text-sm"
+              className={`w-full rounded-2xl border px-4 py-3 text-sm ${ui.input}`}
             />
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="date"
                 value={editingTask.due_date}
                 onChange={(e) => setEditingTask((p) => ({ ...p, due_date: e.target.value }))}
-                className="rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+                className={`rounded-2xl border px-3 py-2.5 text-sm ${ui.input}`}
               />
               <input
                 type="time"
                 value={editingTask.due_time}
                 onChange={(e) => setEditingTask((p) => ({ ...p, due_time: e.target.value }))}
-                className="rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+                className={`rounded-2xl border px-3 py-2.5 text-sm ${ui.input}`}
               />
             </div>
             <div className="flex items-center justify-between gap-3">
-              <label className="flex items-center gap-2 text-sm text-stone-600">
+              <label className={`flex items-center gap-2 text-sm ${ui.mutedSoft}`}>
                 <input
                   type="checkbox"
                   checked={editingTask.is_deadline}
@@ -1431,7 +1542,7 @@ export default function App() {
                 />
                 Дедлайн
               </label>
-              <label className="flex items-center gap-2 text-sm text-stone-600">
+              <label className={`flex items-center gap-2 text-sm ${ui.mutedSoft}`}>
                 <input
                   type="checkbox"
                   checked={editingTask.status === 'done'}
@@ -1447,14 +1558,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => deleteTask(editingTask.id)}
-                className="px-4 py-3 rounded-2xl bg-rose-50 text-rose-600 text-sm font-semibold"
+                className="px-4 py-3 rounded-2xl bg-rose-500/15 text-rose-400 text-sm font-semibold"
               >
                 Удалить
               </button>
-              <button
-                type="submit"
-                className="flex-1 py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm"
-              >
+              <button type="submit" className="flex-1 py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm">
                 Сохранить
               </button>
             </div>
@@ -1465,7 +1573,7 @@ export default function App() {
       {/* Модалка добавления / редактирования цикла */}
       {showCycleModal && (
         <div
-          className="fixed inset-0 bg-black/30 flex items-end justify-center z-50"
+          className="fixed inset-0 bg-black/50 flex items-end justify-center z-50"
           onClick={() => {
             setShowCycleModal(false)
             setEditingCycle(null)
@@ -1474,7 +1582,7 @@ export default function App() {
           <form
             onSubmit={saveCycleForm}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white w-full max-w-md rounded-t-3xl p-5 space-y-3"
+            className={`w-full max-w-md rounded-t-3xl p-5 space-y-3 ${ui.sheet}`}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold">{editingCycle ? 'Изменить запись цикла' : 'Новая запись цикла'}</h3>
@@ -1485,26 +1593,26 @@ export default function App() {
                   setEditingCycle(null)
                 }}
               >
-                <X className="w-5 h-5 text-stone-400" />
+                <X className={`w-5 h-5 ${ui.muted}`} />
               </button>
             </div>
             <div>
-              <label className="text-xs text-stone-500">Дата начала</label>
+              <label className={`text-xs ${ui.mutedSoft}`}>Дата начала</label>
               <input
                 type="date"
                 required
                 value={cycleForm.start_date}
                 onChange={(e) => setCycleForm((p) => ({ ...p, start_date: e.target.value }))}
-                className="w-full mt-1 rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+                className={`w-full mt-1 rounded-2xl border px-3 py-2.5 text-sm ${ui.input}`}
               />
             </div>
             <div>
-              <label className="text-xs text-stone-500">Дата окончания (пусто, если ещё идёт)</label>
+              <label className={`text-xs ${ui.mutedSoft}`}>Дата окончания (пусто, если ещё идёт)</label>
               <input
                 type="date"
                 value={cycleForm.end_date}
                 onChange={(e) => setCycleForm((p) => ({ ...p, end_date: e.target.value }))}
-                className="w-full mt-1 rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+                className={`w-full mt-1 rounded-2xl border px-3 py-2.5 text-sm ${ui.input}`}
               />
             </div>
             <div className="flex gap-2 pt-1">
@@ -1512,15 +1620,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => deleteCycle(editingCycle.id)}
-                  className="px-4 py-3 rounded-2xl bg-rose-50 text-rose-600 text-sm font-semibold"
+                  className="px-4 py-3 rounded-2xl bg-rose-500/15 text-rose-400 text-sm font-semibold"
                 >
                   Удалить
                 </button>
               )}
-              <button
-                type="submit"
-                className="flex-1 py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm"
-              >
+              <button type="submit" className="flex-1 py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm">
                 Сохранить
               </button>
             </div>
