@@ -1,0 +1,17 @@
+export const RELAX_TRACKS = [
+  { id: 'ambient-space', title: 'Космос и эмбиент', category: 'music', src: '/audio/ambientrelaxingspace.mp3' },
+  { id: 'bg-music', title: 'Фоновая музыка', category: 'music', src: '/audio/backgroundmusic.mp3' },
+  { id: 'warm-ambient', title: 'Тёплая атмосфера', category: 'music', src: '/audio/warmambientatmosphere.mp3' },
+  { id: 'meditation', title: 'Медитация и релакс', category: 'music', src: '/audio/meditationrelaxation.mp3' },
+  { id: 'yoga', title: 'Релакс и йога', category: 'music', src: '/audio/relaxationandyoga.mp3' },
+  { id: 'sleep-eons', title: 'Глубокий сон', category: 'music', src: '/audio/sleepofeons.mp3' },
+  { id: 'hymnal', title: 'Тихий хор', category: 'music', src: '/audio/hymnalascent.mp3' },
+  { id: 'dawn', title: 'Рассвет', category: 'nature', src: '/audio/dawnchorusinlockdown.mp3' },
+  { id: 'fire', title: 'Звук огня', category: 'nature', src: '/audio/firesounds.mp3' },
+  { id: 'jungle-rain', title: 'Дождь в лесу', category: 'nature', src: '/audio/junglerain.mp3' },
+  { id: 'meditation-rain', title: 'Медитация под дождь', category: 'nature', src: '/audio/meditationwithrainsound.mp3' },
+  { id: 'ocean', title: 'Океан', category: 'nature', src: '/audio/ocean.mp3' },
+  { id: 'sea-relax', title: 'Море и релакс', category: 'nature', src: '/audio/searelaxation.mp3' },
+  { id: 'waves', title: 'Волны', category: 'nature', src: '/audio/waves.mp3' },
+  { id: 'winter-evening', title: 'Зимний вечер', category: 'nature', src: '/audio/winterevening.mp3' },
+]

@@ -15,8 +15,6 @@ import {
   Lock,
   LogOut,
   Wind,
-  Waves,
-  Bird,
   Volume2,
   Pause,
   Play,
@@ -24,8 +22,17 @@ import {
   Trash2,
   Pencil,
   RotateCcw,
+  SkipBack,
+  SkipForward,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  ListMusic,
+  Music,
+  Square,
 } from 'lucide-react'
 import { supabase } from './lib/supabase'
+import { RELAX_TRACKS } from './data/relaxTracks'
 
 // ---- Утилиты дат ----
 const toISO = (d) => {
@@ -46,11 +53,25 @@ const addDays = (dateStr, n) => {
 const diffDays = (aStr, bStr) =>
   Math.round((parseISO(bStr) - parseISO(aStr)) / 86400000)
 
+const formatTimer = (sec) => {
+  const s = Math.max(0, Math.floor(sec))
+  const m = Math.floor(s / 60)
+  const rem = s % 60
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
+}
+
 const MONTHS_RU = [
   'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
   'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
 ]
 const WEEKDAYS_RU = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+
+const PLAYBACK_MODES = [
+  { id: 'repeat-one', label: 'Повтор трека', Icon: Repeat1 },
+  { id: 'once', label: 'Один раз', Icon: Repeat },
+  { id: 'all', label: 'Весь список', Icon: ListMusic },
+  { id: 'shuffle', label: 'Вразброс', Icon: Shuffle },
+]
 
 export default function App() {
   const [session, setSession] = useState(null)
@@ -116,7 +137,6 @@ export default function App() {
     } catch {}
   }, [isDark, themeMode])
 
-  // Удобные стили тем (работают в Tailwind v4 без доп. конфигов)
   const ui = useMemo(
     () => ({
       appBg: isDark ? 'bg-[#120f17] text-[#f3eff8]' : 'bg-[#faf7f5] text-stone-800',
@@ -163,13 +183,180 @@ export default function App() {
   const [showCycleModal, setShowCycleModal] = useState(false)
   const [cycleForm, setCycleForm] = useState({ start_date: todayStr, end_date: '' })
 
-  // Relax UI (Web Audio API)
-  const [activeSounds, setActiveSounds] = useState({})
-  const [volumes, setVolumes] = useState({ rain: 0.4, wind: 0.3, river: 0.35, birds: 0.25 })
-  const [sleepTimer, setSleepTimer] = useState(null)
-  const audioCtxRef = useRef(null)
-  const nodesRef = useRef({})
-  const timerRef = useRef(null)
+  // Relax UI (HTML5 <audio> + режимы + Media Session + таймер)
+  const [relaxCategory, setRelaxCategory] = useState('all') // 'all' | 'music' | 'nature'
+  const [currentTrackIdx, setCurrentTrackIdx] = useState(0)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [playbackMode, setPlaybackMode] = useState('all') // 'repeat-one' | 'once' | 'all' | 'shuffle'
+  const [volume, setVolume] = useState(0.7)
+  const [sleepMinutes, setSleepMinutes] = useState(null)
+  const [remainingSec, setRemainingSec] = useState(0)
+  const audioRef = useRef(null)
+
+  const currentTrack = RELAX_TRACKS[currentTrackIdx] || RELAX_TRACKS[0]
+  const visibleTracks = useMemo(() => {
+    if (relaxCategory === 'all') return RELAX_TRACKS
+    return RELAX_TRACKS.filter((t) => t.category === relaxCategory)
+  }, [relaxCategory])
+
+  // Привязка громкости к <audio>
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.volume = volume
+  }, [volume])
+
+  // Переключение источника при смене трека
+  useEffect(() => {
+    const audio = audioRef.current
+    if (!audio || !currentTrack) return
+    audio.src = currentTrack.src
+    audio.load()
+    if (isPlaying) {
+      audio.play().catch(() => setIsPlaying(false))
+    }
+  }, [currentTrackIdx])
+
+  // Обратный отсчёт таймера сна (в секундах)
+  useEffect(() => {
+    if (remainingSec <= 0) return
+    const id = setInterval(() => {
+      setRemainingSec((prev) => {
+        if (prev <= 1) {
+          stopPlayback()
+          return 0
+        }
+        return prev - 1
+      })
+    }, 1000)
+    return () => clearInterval(id)
+  }, [remainingSec > 0])
+
+  const pickNextRandomIndex = (curr, total) => {
+    if (total <= 1) return 0
+    let next = Math.floor(Math.random() * total)
+    if (next === curr) next = (curr + 1) % total
+    return next
+  }
+
+  const playTrackByIndex = (idx) => {
+    const audio = audioRef.current
+    if (!audio) return
+    if (idx === currentTrackIdx) {
+      if (isPlaying) {
+        audio.pause()
+        setIsPlaying(false)
+      } else {
+        audio.play().then(() => setIsPlaying(true)).catch(() => {})
+      }
+      return
+    }
+    setCurrentTrackIdx(idx)
+    setIsPlaying(true)
+  }
+
+  const togglePlayPause = () => {
+    const audio = audioRef.current
+    if (!audio) return
+    if (isPlaying) {
+      audio.pause()
+      setIsPlaying(false)
+    } else {
+      if (!audio.src && currentTrack) audio.src = currentTrack.src
+      audio.play().then(() => setIsPlaying(true)).catch(() => {})
+    }
+  }
+
+  const stopPlayback = () => {
+    const audio = audioRef.current
+    if (audio) {
+      audio.pause()
+      audio.currentTime = 0
+    }
+    setIsPlaying(false)
+    setSleepMinutes(null)
+    setRemainingSec(0)
+  }
+
+  const playPrev = () => {
+    if (!RELAX_TRACKS.length) return
+    setCurrentTrackIdx((i) => (i - 1 + RELAX_TRACKS.length) % RELAX_TRACKS.length)
+    setIsPlaying(true)
+  }
+
+  const playNext = () => {
+    if (!RELAX_TRACKS.length) return
+    if (playbackMode === 'shuffle') {
+      setCurrentTrackIdx((i) => pickNextRandomIndex(i, RELAX_TRACKS.length))
+    } else {
+      setCurrentTrackIdx((i) => (i + 1) % RELAX_TRACKS.length)
+    }
+    setIsPlaying(true)
+  }
+
+  const handleTrackEnded = () => {
+    const audio = audioRef.current
+    if (!audio || !RELAX_TRACKS.length) return
+
+    if (playbackMode === 'repeat-one') {
+      audio.currentTime = 0
+      audio.play().catch(() => {})
+      return
+    }
+    if (playbackMode === 'once') {
+      audio.pause()
+      audio.currentTime = 0
+      setIsPlaying(false)
+      return
+    }
+    if (playbackMode === 'shuffle') {
+      setCurrentTrackIdx((i) => pickNextRandomIndex(i, RELAX_TRACKS.length))
+      setIsPlaying(true)
+      return
+    }
+    // 'all'
+    if (currentTrackIdx + 1 < RELAX_TRACKS.length) {
+      setCurrentTrackIdx((i) => i + 1)
+      setIsPlaying(true)
+    } else {
+      audio.pause()
+      audio.currentTime = 0
+      setIsPlaying(false)
+    }
+  }
+
+  const startSleepTimer = (mins) => {
+    if (sleepMinutes === mins && remainingSec > 0) {
+      setSleepMinutes(null)
+      setRemainingSec(0)
+      return
+    }
+    setSleepMinutes(mins)
+    setRemainingSec(mins * 60)
+  }
+
+  // Media Session для экрана блокировки iPhone и Пункта управления
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentTrack) return
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentTrack.title,
+        artist: 'Релакс · Личный помощник',
+        album: 'Арай',
+        artwork: [
+          { src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
+        ],
+      })
+      navigator.mediaSession.setActionHandler('play', () => {
+        audioRef.current?.play().then(() => setIsPlaying(true)).catch(() => {})
+      })
+      navigator.mediaSession.setActionHandler('pause', () => {
+        audioRef.current?.pause()
+        setIsPlaying(false)
+      })
+      navigator.mediaSession.setActionHandler('stop', () => stopPlayback())
+      navigator.mediaSession.setActionHandler('previoustrack', () => playPrev())
+      navigator.mediaSession.setActionHandler('nexttrack', () => playNext())
+    } catch {}
+  }, [currentTrackIdx, isPlaying, playbackMode])
 
   // ---- Инициализация сессии ----
   useEffect(() => {
@@ -242,7 +429,7 @@ export default function App() {
   }
 
   const handleLogout = async () => {
-    stopAllSounds()
+    stopPlayback()
     await supabase.auth.signOut()
     setSession(null)
     setIsLocked(false)
@@ -567,99 +754,6 @@ export default function App() {
     a.click()
   }
 
-  // ---- Генерация звуков природы (Web Audio API) ----
-  const ensureAudioCtx = () => {
-    if (!audioCtxRef.current) {
-      const AC = window.AudioContext || window.webkitAudioContext
-      audioCtxRef.current = new AC()
-    }
-    if (audioCtxRef.current.state === 'suspended') audioCtxRef.current.resume()
-    return audioCtxRef.current
-  }
-
-  const createNoiseNode = (ctx, type) => {
-    const bufferSize = 2 * ctx.sampleRate
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate)
-    const output = buffer.getChannelData(0)
-    let lastOut = 0
-    for (let i = 0; i < bufferSize; i++) {
-      const white = Math.random() * 2 - 1
-      output[i] = (lastOut + 0.02 * white) / 1.02
-      lastOut = output[i]
-      output[i] *= 3.5
-    }
-    const source = ctx.createBufferSource()
-    source.buffer = buffer
-    source.loop = true
-
-    const filter = ctx.createBiquadFilter()
-    if (type === 'rain') {
-      filter.type = 'lowpass'
-      filter.frequency.value = 950
-    } else if (type === 'wind') {
-      filter.type = 'bandpass'
-      filter.frequency.value = 320
-      filter.Q.value = 1.2
-    } else if (type === 'river') {
-      filter.type = 'lowpass'
-      filter.frequency.value = 500
-    } else {
-      filter.type = 'highpass'
-      filter.frequency.value = 2400
-    }
-
-    const gain = ctx.createGain()
-    gain.gain.value = volumes[type] ?? 0.3
-
-    source.connect(filter)
-    filter.connect(gain)
-    gain.connect(ctx.destination)
-    source.start()
-    return { source, gain }
-  }
-
-  const toggleSound = (key) => {
-    if (activeSounds[key]) {
-      try {
-        nodesRef.current[key]?.source.stop()
-      } catch {}
-      delete nodesRef.current[key]
-      setActiveSounds((prev) => ({ ...prev, [key]: false }))
-    } else {
-      const ctx = ensureAudioCtx()
-      nodesRef.current[key] = createNoiseNode(ctx, key)
-      setActiveSounds((prev) => ({ ...prev, [key]: true }))
-    }
-  }
-
-  const changeVolume = (key, val) => {
-    setVolumes((prev) => ({ ...prev, [key]: val }))
-    if (nodesRef.current[key]) {
-      nodesRef.current[key].gain.gain.value = val
-    }
-  }
-
-  const stopAllSounds = () => {
-    Object.keys(nodesRef.current).forEach((k) => {
-      try {
-        nodesRef.current[k]?.source.stop()
-      } catch {}
-    })
-    nodesRef.current = {}
-    setActiveSounds({})
-    setSleepTimer(null)
-    if (timerRef.current) clearTimeout(timerRef.current)
-  }
-
-  const startSleepTimer = (mins) => {
-    if (timerRef.current) clearTimeout(timerRef.current)
-    setSleepTimer(mins)
-    if (!mins) return
-    timerRef.current = setTimeout(() => {
-      stopAllSounds()
-    }, mins * 60 * 1000)
-  }
-
   // ---- Сводка за текущий месяц ----
   const monthHours = useMemo(() => {
     const now = new Date()
@@ -813,8 +907,20 @@ export default function App() {
     return t.status !== 'done'
   })
 
+  const showMiniPlayer = (isPlaying || remainingSec > 0) && tab !== 'relax'
+
   return (
-    <div className={`min-h-screen pb-24 max-w-md mx-auto relative transition-colors ${ui.appBg}`}>
+    <div className={`min-h-screen ${showMiniPlayer ? 'pb-40' : 'pb-24'} max-w-md mx-auto relative transition-colors ${ui.appBg}`}>
+      {/* Скрытый HTML5 <audio> для фоновой работы на iPhone */}
+      <audio
+        ref={audioRef}
+        playsInline
+        preload="metadata"
+        onEnded={handleTrackEnded}
+        onPause={() => setIsPlaying(false)}
+        onPlay={() => setIsPlaying(true)}
+      />
+
       {/* Шапка */}
       <header className="px-5 pt-6 pb-3 flex items-center justify-between">
         <div>
@@ -1101,27 +1207,90 @@ export default function App() {
         {/* ВКЛАДКА: РЕЛАКС */}
         {tab === 'relax' && (
           <div className="space-y-4">
+            {/* Карточка текущего трека */}
             <div
-              className={`rounded-3xl p-5 border ${
+              className={`rounded-3xl p-5 border space-y-4 ${
                 isDark
                   ? 'bg-gradient-to-br from-[#2a1f3d] to-[#1d1729] border-[#3d2f57]'
                   : 'bg-gradient-to-br from-violet-100 to-purple-50 border-purple-100'
               }`}
             >
-              <h2 className={`font-bold ${isDark ? 'text-purple-100' : 'text-purple-900'}`}>Звуки природы</h2>
-              <p className={`text-xs mt-1 ${isDark ? 'text-purple-200/80' : 'text-purple-700/80'}`}>
-                Мягкий фон прямо в браузере — работает без интернета и скачивания файлов.
-              </p>
-              <div className="flex items-center gap-2 mt-4 flex-wrap">
-                <span className={`text-xs font-medium ${isDark ? 'text-purple-200' : 'text-purple-800'}`}>
-                  Таймер сна:
-                </span>
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className={`text-[11px] uppercase tracking-wider font-semibold ${ui.accentText}`}>
+                    {currentTrack?.category === 'music' ? 'Музыка' : 'Звуки природы'}
+                  </p>
+                  <h2 className="font-bold text-lg truncate mt-0.5">{currentTrack?.title}</h2>
+                </div>
+                {remainingSec > 0 && (
+                  <span className="px-3 py-1 rounded-full bg-purple-600 text-white text-xs font-semibold tabular-nums shrink-0">
+                    {formatTimer(remainingSec)}
+                  </span>
+                )}
+              </div>
+
+              {/* Управление воспроизведением */}
+              <div className="flex items-center justify-center gap-4">
+                <button
+                  type="button"
+                  onClick={playPrev}
+                  className={`p-3 rounded-2xl ${isDark ? 'bg-[#1c1724] text-purple-200' : 'bg-white text-purple-700'}`}
+                  title="Предыдущий"
+                >
+                  <SkipBack className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={togglePlayPause}
+                  className="w-14 h-14 rounded-full bg-purple-600 text-white shadow-md flex items-center justify-center active:scale-95 transition"
+                  title={isPlaying ? 'Пауза' : 'Играть'}
+                >
+                  {isPlaying ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6 ml-0.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={playNext}
+                  className={`p-3 rounded-2xl ${isDark ? 'bg-[#1c1724] text-purple-200' : 'bg-white text-purple-700'}`}
+                  title="Следующий"
+                >
+                  <SkipForward className="w-5 h-5" />
+                </button>
+                {(isPlaying || remainingSec > 0) && (
+                  <button
+                    type="button"
+                    onClick={stopPlayback}
+                    className={`p-3 rounded-2xl ${isDark ? 'bg-[#1c1724] text-rose-300' : 'bg-white text-rose-600'}`}
+                    title="Стоп"
+                  >
+                    <Square className="w-4 h-4 fill-current" />
+                  </button>
+                )}
+              </div>
+
+              {/* Громкость */}
+              <div className="flex items-center gap-2">
+                <Volume2 className={`w-4 h-4 ${ui.muted}`} />
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={volume}
+                  onChange={(e) => setVolume(Number(e.target.value))}
+                  className="w-full accent-purple-500"
+                />
+              </div>
+
+              {/* Таймер сна */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className={`text-xs font-medium ${ui.mutedSoft}`}>Таймер сна:</span>
                 {[10, 20, 30].map((m) => (
                   <button
                     key={m}
+                    type="button"
                     onClick={() => startSleepTimer(m)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
-                      sleepTimer === m
+                      sleepMinutes === m && remainingSec > 0
                         ? 'bg-purple-600 text-white'
                         : isDark
                         ? 'bg-[#1c1724] text-purple-200'
@@ -1131,63 +1300,90 @@ export default function App() {
                     {m} мин
                   </button>
                 ))}
-                {Object.values(activeSounds).some(Boolean) && (
-                  <button
-                    onClick={stopAllSounds}
-                    className="ml-auto px-3 py-1.5 rounded-xl text-xs font-semibold bg-stone-800 text-white"
-                  >
-                    Стоп
-                  </button>
-                )}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3">
+            {/* Режимы воспроизведения */}
+            <div className={`rounded-3xl p-4 border space-y-2.5 ${ui.card}`}>
+              <p className={`text-xs font-semibold ${ui.mutedSoft}`}>Режим воспроизведения</p>
+              <div className="grid grid-cols-2 gap-2">
+                {PLAYBACK_MODES.map(({ id, label, Icon }) => {
+                  const active = playbackMode === id
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setPlaybackMode(id)}
+                      className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-2xl text-xs font-semibold transition ${
+                        active ? 'bg-purple-600 text-white' : ui.subtle
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Фильтр списка треков */}
+            <div className="flex gap-2">
               {[
-                { key: 'rain', label: 'Дождь', Icon: Droplets },
-                { key: 'wind', label: 'Ветер', Icon: Wind },
-                { key: 'river', label: 'Река', Icon: Waves },
-                { key: 'birds', label: 'Лёгкий бриз', Icon: Bird },
-              ].map(({ key, label, Icon }) => {
-                const on = !!activeSounds[key]
+                ['all', 'Все'],
+                ['music', 'Музыка'],
+                ['nature', 'Звуки природы'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setRelaxCategory(id)}
+                  className={`px-4 py-2 rounded-2xl text-xs font-semibold ${
+                    relaxCategory === id ? 'bg-purple-600 text-white' : `border ${ui.card}`
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* Список треков */}
+            <div className="space-y-2">
+              {visibleTracks.map((track) => {
+                const realIdx = RELAX_TRACKS.findIndex((t) => t.id === track.id)
+                const isCurrent = realIdx === currentTrackIdx
+                const playingNow = isCurrent && isPlaying
                 return (
-                  <div
-                    key={key}
-                    className={`rounded-2xl p-4 border transition ${
-                      on ? 'border-purple-500 shadow-sm' : ''
+                  <button
+                    key={track.id}
+                    type="button"
+                    onClick={() => playTrackByIndex(realIdx)}
+                    className={`w-full rounded-2xl p-3.5 border flex items-center justify-between gap-3 text-left transition ${
+                      isCurrent ? 'border-purple-500 shadow-sm' : ''
                     } ${ui.card}`}
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                            on ? 'bg-purple-600 text-white' : ui.accentBadge
-                          }`}
-                        >
-                          <Icon className="w-5 h-5" />
-                        </div>
-                        <span className="font-semibold text-sm">{label}</span>
-                      </div>
-                      <button
-                        onClick={() => toggleSound(key)}
-                        className={`p-2.5 rounded-xl ${on ? ui.accentBadge : ui.subtle}`}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          playingNow ? 'bg-purple-600 text-white' : ui.accentBadge
+                        }`}
                       >
-                        {on ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                      </button>
+                        {track.category === 'music' ? (
+                          <Music className="w-4 h-4" />
+                        ) : (
+                          <Wind className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold truncate">{track.title}</p>
+                        <p className={`text-[11px] ${ui.muted}`}>
+                          {track.category === 'music' ? 'Музыка' : 'Звуки природы'}
+                        </p>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 mt-3">
-                      <Volume2 className={`w-4 h-4 ${ui.muted}`} />
-                      <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        value={volumes[key]}
-                        onChange={(e) => changeVolume(key, Number(e.target.value))}
-                        className="w-full accent-purple-500"
-                      />
+                    <div className={`p-2 rounded-xl shrink-0 ${playingNow ? ui.accentBadge : ui.subtle}`}>
+                      {playingNow ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                     </div>
-                  </div>
+                  </button>
                 )
               })}
             </div>
@@ -1356,6 +1552,38 @@ export default function App() {
         )}
       </main>
 
+      {/* Компактный мини-плеер над нижней навигацией */}
+      {showMiniPlayer && (
+        <div className="fixed bottom-[76px] inset-x-0 max-w-md mx-auto px-3 z-30">
+          <div className={`rounded-2xl px-3.5 py-2.5 border shadow-lg flex items-center gap-3 backdrop-blur ${ui.cardPurple}`}>
+            <button
+              type="button"
+              onClick={() => setTab('relax')}
+              className="flex-1 min-w-0 text-left"
+            >
+              <p className="text-xs font-semibold truncate">{currentTrack?.title}</p>
+              <p className={`text-[10px] ${ui.muted} tabular-nums`}>
+                {remainingSec > 0 ? `Таймер: ${formatTimer(remainingSec)}` : 'Нажмите, чтобы открыть плеер'}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={togglePlayPause}
+              className="p-2 rounded-xl bg-purple-600 text-white"
+            >
+              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={stopPlayback}
+              className={`p-2 rounded-xl ${ui.subtle}`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Кнопка + */}
       {(tab === 'today' || tab === 'tasks' || tab === 'calendar') && (
         <button
@@ -1363,7 +1591,9 @@ export default function App() {
             setNewTaskDate(selectedDay || todayStr)
             setShowAddModal(true)
           }}
-          className="fixed bottom-24 right-5 w-14 h-14 rounded-full bg-purple-600 text-white shadow-lg flex items-center justify-center active:scale-95 transition"
+          className={`fixed right-5 w-14 h-14 rounded-full bg-purple-600 text-white shadow-lg flex items-center justify-center active:scale-95 transition ${
+            showMiniPlayer ? 'bottom-36' : 'bottom-24'
+          }`}
         >
           <Plus className="w-6 h-6" />
         </button>
