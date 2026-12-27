@@ -183,7 +183,7 @@ export default function App() {
   const [showCycleModal, setShowCycleModal] = useState(false)
   const [cycleForm, setCycleForm] = useState({ start_date: todayStr, end_date: '' })
 
-  // Relax UI (HTML5 <audio> + режимы + Media Session + таймер)
+  // Relax UI (HTML5 <audio> + режимы + Media Session + таймер + fade-out)
   const [relaxCategory, setRelaxCategory] = useState('all') // 'all' | 'music' | 'nature'
   const [currentTrackIdx, setCurrentTrackIdx] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
@@ -192,6 +192,10 @@ export default function App() {
   const [sleepMinutes, setSleepMinutes] = useState(null)
   const [remainingSec, setRemainingSec] = useState(0)
   const audioRef = useRef(null)
+  const FADE_OUT_SEC = 10
+  const preFadeVolumeRef = useRef(volume)
+  const isFadingRef = useRef(false)
+  const stopPlaybackRef = useRef(() => {})
 
   const currentTrack = RELAX_TRACKS[currentTrackIdx] || RELAX_TRACKS[0]
   const visibleTracks = useMemo(() => {
@@ -199,9 +203,12 @@ export default function App() {
     return RELAX_TRACKS.filter((t) => t.category === relaxCategory)
   }, [relaxCategory])
 
-  // Привязка громкости к <audio>
+  // Привязка громкости к <audio> (не перезаписываем во время fade-out)
   useEffect(() => {
-    if (audioRef.current) audioRef.current.volume = volume
+    if (!isFadingRef.current) {
+      preFadeVolumeRef.current = volume
+      if (audioRef.current) audioRef.current.volume = volume
+    }
   }, [volume])
 
   // Переключение источника при смене трека
@@ -210,31 +217,53 @@ export default function App() {
     if (!audio || !currentTrack) return
     audio.src = currentTrack.src
     audio.load()
+    if (!isFadingRef.current) {
+      audio.volume = preFadeVolumeRef.current ?? volume
+    }
     if (isPlaying) {
       audio.play().catch(() => setIsPlaying(false))
     }
   }, [currentTrackIdx])
 
-  // Обратный отсчёт таймера сна (в секундах)
+  // Обратный отсчёт таймера сна с плавным затуханием в последние 10 секунд
   useEffect(() => {
     if (remainingSec <= 0) return
     const id = setInterval(() => {
       setRemainingSec((prev) => {
-        if (prev <= 1) {
-          stopPlayback()
+        const next = prev - 1
+        const audio = audioRef.current
+
+        if (next > 0 && next <= FADE_OUT_SEC && audio) {
+          if (!isFadingRef.current) {
+            preFadeVolumeRef.current = audio.volume || volume
+            isFadingRef.current = true
+          }
+          const ratio = next / FADE_OUT_SEC
+          audio.volume = Math.max(0, preFadeVolumeRef.current * ratio)
+        }
+
+        if (next <= 0) {
+          stopPlaybackRef.current()
           return 0
         }
-        return prev - 1
+        return next
       })
     }, 1000)
     return () => clearInterval(id)
-  }, [remainingSec > 0])
+  }, [remainingSec > 0, volume])
 
   const pickNextRandomIndex = (curr, total) => {
     if (total <= 1) return 0
     let next = Math.floor(Math.random() * total)
     if (next === curr) next = (curr + 1) % total
     return next
+  }
+
+  const restoreVolumeAfterFade = () => {
+    isFadingRef.current = false
+    if (audioRef.current) {
+      audioRef.current.volume = preFadeVolumeRef.current ?? volume
+    }
   }
 
   const playTrackByIndex = (idx) => {
@@ -271,10 +300,13 @@ export default function App() {
       audio.pause()
       audio.currentTime = 0
     }
+    restoreVolumeAfterFade()
     setIsPlaying(false)
     setSleepMinutes(null)
     setRemainingSec(0)
   }
+
+  stopPlaybackRef.current = stopPlayback
 
   const playPrev = () => {
     if (!RELAX_TRACKS.length) return
@@ -304,6 +336,7 @@ export default function App() {
     if (playbackMode === 'once') {
       audio.pause()
       audio.currentTime = 0
+      restoreVolumeAfterFade()
       setIsPlaying(false)
       return
     }
@@ -312,23 +345,25 @@ export default function App() {
       setIsPlaying(true)
       return
     }
-    // 'all'
     if (currentTrackIdx + 1 < RELAX_TRACKS.length) {
       setCurrentTrackIdx((i) => i + 1)
       setIsPlaying(true)
     } else {
       audio.pause()
       audio.currentTime = 0
+      restoreVolumeAfterFade()
       setIsPlaying(false)
     }
   }
 
   const startSleepTimer = (mins) => {
+    restoreVolumeAfterFade()
     if (sleepMinutes === mins && remainingSec > 0) {
       setSleepMinutes(null)
       setRemainingSec(0)
       return
     }
+    preFadeVolumeRef.current = volume
     setSleepMinutes(mins)
     setRemainingSec(mins * 60)
   }
@@ -1300,6 +1335,11 @@ export default function App() {
                     {m} мин
                   </button>
                 ))}
+                {sleepMinutes && remainingSec > 0 && (
+                  <span className={`text-[11px] ${ui.muted}`}>
+                    {remainingSec <= FADE_OUT_SEC ? 'Затухание…' : `Затухание за ${FADE_OUT_SEC} сек`}
+                  </span>
+                )}
               </div>
             </div>
 
