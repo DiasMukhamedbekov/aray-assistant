@@ -1,0 +1,1176 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react'
+import {
+  Calendar as CalendarIcon,
+  CheckSquare,
+  Home,
+  Settings,
+  Plus,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  Check,
+  Clock,
+  Droplets,
+  Download,
+  Lock,
+  LogOut,
+  Wind,
+  Waves,
+  Bird,
+  Volume2,
+  Pause,
+  Play,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
+import { supabase } from './lib/supabase'
+
+// ---- Утилиты дат ----
+const toISO = (d) => {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+const parseISO = (s) => {
+  const [y, m, d] = s.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+const addDays = (dateStr, n) => {
+  const d = parseISO(dateStr)
+  d.setDate(d.getDate() + n)
+  return toISO(d)
+}
+const diffDays = (aStr, bStr) =>
+  Math.round((parseISO(bStr) - parseISO(aStr)) / 86400000)
+
+const MONTHS_RU = [
+  'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+  'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
+]
+const WEEKDAYS_RU = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+
+export default function App() {
+  const [session, setSession] = useState(null)
+  const [authLoading, setAuthLoading] = useState(true)
+
+  // Auth form
+  const [isSignUp, setIsSignUp] = useState(false)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [authMsg, setAuthMsg] = useState('')
+
+  // PIN lock
+  const [isLocked, setIsLocked] = useState(false)
+  const [pinInput, setPinInput] = useState('')
+  const [pinError, setPinError] = useState('')
+
+  // App state
+  const [tab, setTab] = useState('today')
+  const [dataLoading, setDataLoading] = useState(false)
+  const [settings, setSettings] = useState({
+    display_name: 'Арай',
+    rotation_start_date: toISO(new Date()),
+    shift_hours: 11,
+    pin_enabled: false,
+    pin_hash: '',
+  })
+  const [cycles, setCycles] = useState([])
+  const [overrides, setOverrides] = useState({})
+  const [tasks, setTasks] = useState([])
+
+  // Calendar UI
+  const todayStr = toISO(new Date())
+  const [calMonth, setCalMonth] = useState(() => {
+    const d = new Date()
+    return new Date(d.getFullYear(), d.getMonth(), 1)
+  })
+  const [selectedDay, setSelectedDay] = useState(null)
+
+  // Task UI
+  const [taskFilter, setTaskFilter] = useState('today')
+  const [showAddModal, setShowAddModal] = useState(false)
+  const [newTaskTitle, setNewTaskTitle] = useState('')
+  const [newTaskDate, setNewTaskDate] = useState(todayStr)
+  const [newTaskTime, setNewTaskTime] = useState('')
+  const [newTaskDeadline, setNewTaskDeadline] = useState(false)
+
+  // Relax UI (Web Audio API)
+  const [activeSounds, setActiveSounds] = useState({})
+  const [volumes, setVolumes] = useState({ rain: 0.4, wind: 0.3, river: 0.35, birds: 0.25 })
+  const [sleepTimer, setSleepTimer] = useState(null)
+  const audioCtxRef = useRef(null)
+  const nodesRef = useRef({})
+  const timerRef = useRef(null)
+
+  // ---- Инициализация сессии ----
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session)
+      setAuthLoading(false)
+    })
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession)
+    })
+    return () => listener.subscription.unsubscribe()
+  }, [])
+
+  // ---- Загрузка данных из Supabase ----
+  useEffect(() => {
+    if (!session?.user) return
+    loadAllData(session.user.id)
+  }, [session?.user?.id])
+
+  const loadAllData = async (userId) => {
+    setDataLoading(true)
+    const [sRes, cRes, oRes, tRes] = await Promise.all([
+      supabase.from('user_settings').select('*').eq('user_id', userId).maybeSingle(),
+      supabase.from('cycles').select('*').eq('user_id', userId).order('start_date', { ascending: false }),
+      supabase.from('work_overrides').select('*').eq('user_id', userId),
+      supabase.from('tasks').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
+    ])
+
+    if (sRes.data) {
+      setSettings(sRes.data)
+      if (sRes.data.pin_enabled && sRes.data.pin_hash) {
+        setIsLocked(true)
+      }
+    } else {
+      const def = {
+        user_id: userId,
+        display_name: 'Арай',
+        rotation_start_date: todayStr,
+        shift_hours: 11,
+        pin_enabled: false,
+        pin_hash: '',
+      }
+      await supabase.from('user_settings').upsert(def)
+      setSettings(def)
+    }
+
+    setCycles(cRes.data || [])
+    const ovMap = {}
+    ;(oRes.data || []).forEach((row) => {
+      ovMap[row.work_date] = row
+    })
+    setOverrides(ovMap)
+    setTasks(tRes.data || [])
+    setDataLoading(false)
+  }
+
+  // ---- Авторизация ----
+  const handleAuth = async (e) => {
+    e.preventDefault()
+    setAuthError('')
+    setAuthMsg('')
+    if (isSignUp) {
+      const { error } = await supabase.auth.signUp({ email, password })
+      if (error) setAuthError(error.message)
+      else setAuthMsg('Аккаунт создан! Если включено подтверждение почты — проверьте письмо.')
+    } else {
+      const { error } = await supabase.auth.signInWithPassword({ email, password })
+      if (error) setAuthError('Неверная почта или пароль.')
+    }
+  }
+
+  const handleLogout = async () => {
+    stopAllSounds()
+    await supabase.auth.signOut()
+    setSession(null)
+    setIsLocked(false)
+  }
+
+  // ---- PIN-код (простой локальный хэш для удобства) ----
+  const simpleHash = (str) => btoa(`aray_${str}_pin`)
+  const handlePinPress = (digit) => {
+    if (pinInput.length >= 4) return
+    const next = pinInput + digit
+    setPinInput(next)
+    setPinError('')
+    if (next.length === 4) {
+      if (simpleHash(next) === settings.pin_hash) {
+        setIsLocked(false)
+        setPinInput('')
+      } else {
+        setPinError('Неверный код')
+        setTimeout(() => setPinInput(''), 350)
+      }
+    }
+  }
+
+  // ---- Расчёт вахты 21/21 ----
+  const getWorkStatus = (dateStr) => {
+    if (overrides[dateStr]) {
+      return {
+        isWork: overrides[dateStr].status === 'work',
+        hours: overrides[dateStr].hours ?? settings.shift_hours,
+        manual: true,
+      }
+    }
+    const start = settings.rotation_start_date || todayStr
+    const diff = diffDays(start, dateStr)
+    const mod = ((diff % 42) + 42) % 42
+    return {
+      isWork: mod < 21,
+      dayInBlock: mod < 21 ? mod + 1 : mod - 20,
+      hours: settings.shift_hours,
+      manual: false,
+    }
+  }
+
+  // ---- Расчёт цикла ----
+  const avgCycleLen = useMemo(() => {
+    if (cycles.length < 2) return 28
+    const diffs = []
+    for (let i = 0; i < cycles.length - 1; i++) {
+      const d = diffDays(cycles[i + 1].start_date, cycles[i].start_date)
+      if (d >= 18 && d <= 45) diffs.push(d)
+    }
+    if (!diffs.length) return 28
+    return Math.round(diffs.reduce((a, b) => a + b, 0) / diffs.length)
+  }, [cycles])
+
+  const activeCycle = cycles.find((c) => !c.end_date)
+  const latestCycle = cycles[0]
+  const nextCycleEstimate = latestCycle
+    ? addDays(latestCycle.start_date, avgCycleLen)
+    : null
+
+  const isCycleFact = (dateStr) =>
+    cycles.some((c) => {
+      if (c.end_date) return dateStr >= c.start_date && dateStr <= c.end_date
+      return dateStr >= c.start_date && dateStr <= todayStr
+    })
+
+  const isCycleForecast = (dateStr) => {
+    if (!nextCycleEstimate) return false
+    const endEst = addDays(nextCycleEstimate, 4)
+    return dateStr >= nextCycleEstimate && dateStr <= endEst
+  }
+
+  const toggleCycle = async () => {
+    const userId = session.user.id
+    if (activeCycle) {
+      const { data } = await supabase
+        .from('cycles')
+        .update({ end_date: todayStr })
+        .eq('id', activeCycle.id)
+        .select()
+        .single()
+      if (data) setCycles((prev) => prev.map((c) => (c.id === data.id ? data : c)))
+    } else {
+      const { data } = await supabase
+        .from('cycles')
+        .insert({ user_id: userId, start_date: todayStr })
+        .select()
+        .single()
+      if (data) setCycles((prev) => [data, ...prev])
+    }
+  }
+
+  // ---- Переопределение смены ----
+  const toggleDayOverride = async (dateStr, newStatus) => {
+    const userId = session.user.id
+    const row = {
+      user_id: userId,
+      work_date: dateStr,
+      status: newStatus,
+      hours: newStatus === 'work' ? settings.shift_hours : 0,
+    }
+    const { data } = await supabase
+      .from('work_overrides')
+      .upsert(row, { onConflict: 'user_id,work_date' })
+      .select()
+      .single()
+    if (data) setOverrides((prev) => ({ ...prev, [dateStr]: data }))
+  }
+
+  // ---- Задачи ----
+  const addTask = async (e) => {
+    e.preventDefault()
+    if (!newTaskTitle.trim()) return
+    const { data } = await supabase
+      .from('tasks')
+      .insert({
+        user_id: session.user.id,
+        title: newTaskTitle.trim(),
+        due_date: newTaskDate || null,
+        due_time: newTaskTime || null,
+        is_deadline: newTaskDeadline,
+        status: 'todo',
+      })
+      .select()
+      .single()
+    if (data) setTasks((prev) => [data, ...prev])
+    setNewTaskTitle('')
+    setNewTaskTime('')
+    setNewTaskDeadline(false)
+    setShowAddModal(false)
+  }
+
+  const toggleTaskDone = async (task) => {
+    const nextStatus = task.status === 'done' ? 'todo' : 'done'
+    const { data } = await supabase
+      .from('tasks')
+      .update({
+        status: nextStatus,
+        completed_at: nextStatus === 'done' ? new Date().toISOString() : null,
+      })
+      .eq('id', task.id)
+      .select()
+      .single()
+    if (data) setTasks((prev) => prev.map((t) => (t.id === data.id ? data : t)))
+  }
+
+  const postponeTask = async (task) => {
+    const nextDate = addDays(task.due_date || todayStr, 1)
+    const { data } = await supabase
+      .from('tasks')
+      .update({
+        due_date: nextDate,
+        postponed_count: (task.postponed_count || 0) + 1,
+      })
+      .eq('id', task.id)
+      .select()
+      .single()
+    if (data) setTasks((prev) => prev.map((t) => (t.id === data.id ? data : t)))
+  }
+
+  const deleteTask = async (taskId) => {
+    await supabase.from('tasks').delete().eq('id', taskId)
+    setTasks((prev) => prev.filter((t) => t.id !== taskId))
+  }
+
+  // ---- Настройки ----
+  const saveSettings = async (patch) => {
+    const next = { ...settings, ...patch, user_id: session.user.id }
+    setSettings(next)
+    await supabase.from('user_settings').upsert(next)
+  }
+
+  // ---- Экспорт JSON и ICS ----
+  const exportJSON = () => {
+    const payload = { exported_at: new Date().toISOString(), settings, cycles, overrides, tasks }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `aray-backup-${todayStr}.json`
+    a.click()
+  }
+
+  const exportICS = () => {
+    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Aray Assistant//RU']
+    tasks
+      .filter((t) => t.due_date && t.status !== 'done')
+      .forEach((t) => {
+        const dt = t.due_date.replaceAll('-', '')
+        lines.push('BEGIN:VEVENT')
+        lines.push(`UID:${t.id}@aray-app`)
+        lines.push(`DTSTART;VALUE=DATE:${dt}`)
+        lines.push(`SUMMARY:${t.is_deadline ? '[Дедлайн] ' : ''}${t.title}`)
+        lines.push('END:VEVENT')
+      })
+    lines.push('END:VCALENDAR')
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `aray-calendar-${todayStr}.ics`
+    a.click()
+  }
+
+  // ---- Генерация звуков природы (Web Audio API) ----
+  const ensureAudioCtx = () => {
+    if (!audioCtxRef.current) {
+      const AC = window.AudioContext || window.webkitAudioContext
+      audioCtxRef.current = new AC()
+    }
+    if (audioCtxRef.current.state === 'suspended') audioCtxRef.current.resume()
+    return audioCtxRef.current
+  }
+
+  const createNoiseNode = (ctx, type) => {
+    const bufferSize = 2 * ctx.sampleRate
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate)
+    const output = buffer.getChannelData(0)
+    let lastOut = 0
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1
+      output[i] = (lastOut + 0.02 * white) / 1.02
+      lastOut = output[i]
+      output[i] *= 3.5
+    }
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.loop = true
+
+    const filter = ctx.createBiquadFilter()
+    if (type === 'rain') {
+      filter.type = 'lowpass'
+      filter.frequency.value = 950
+    } else if (type === 'wind') {
+      filter.type = 'bandpass'
+      filter.frequency.value = 320
+      filter.Q.value = 1.2
+    } else if (type === 'river') {
+      filter.type = 'lowpass'
+      filter.frequency.value = 500
+    } else {
+      filter.type = 'highpass'
+      filter.frequency.value = 2400
+    }
+
+    const gain = ctx.createGain()
+    gain.gain.value = volumes[type] ?? 0.3
+
+    source.connect(filter)
+    filter.connect(gain)
+    gain.connect(ctx.destination)
+    source.start()
+    return { source, gain }
+  }
+
+  const toggleSound = (key) => {
+    if (activeSounds[key]) {
+      try {
+        nodesRef.current[key]?.source.stop()
+      } catch {}
+      delete nodesRef.current[key]
+      setActiveSounds((prev) => ({ ...prev, [key]: false }))
+    } else {
+      const ctx = ensureAudioCtx()
+      nodesRef.current[key] = createNoiseNode(ctx, key)
+      setActiveSounds((prev) => ({ ...prev, [key]: true }))
+    }
+  }
+
+  const changeVolume = (key, val) => {
+    setVolumes((prev) => ({ ...prev, [key]: val }))
+    if (nodesRef.current[key]) {
+      nodesRef.current[key].gain.gain.value = val
+    }
+  }
+
+  const stopAllSounds = () => {
+    Object.keys(nodesRef.current).forEach((k) => {
+      try {
+        nodesRef.current[k]?.source.stop()
+      } catch {}
+    })
+    nodesRef.current = {}
+    setActiveSounds({})
+    setSleepTimer(null)
+    if (timerRef.current) clearTimeout(timerRef.current)
+  }
+
+  const startSleepTimer = (mins) => {
+    if (timerRef.current) clearTimeout(timerRef.current)
+    setSleepTimer(mins)
+    if (!mins) return
+    timerRef.current = setTimeout(() => {
+      stopAllSounds()
+    }, mins * 60 * 1000)
+  }
+
+  // ---- Сводка за текущий месяц ----
+  const monthHours = useMemo(() => {
+    const now = new Date()
+    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
+    let total = 0
+    for (let d = 1; d <= daysInMonth; d++) {
+      const s = toISO(new Date(now.getFullYear(), now.getMonth(), d))
+      const ws = getWorkStatus(s)
+      if (ws.isWork) total += Number(ws.hours || 0)
+    }
+    return total
+  }, [settings, overrides])
+
+  const todayWork = getWorkStatus(todayStr)
+  const todayTasks = tasks.filter((t) => t.due_date === todayStr)
+  const doneCount = tasks.filter((t) => t.status === 'done').length
+  const overdueCount = tasks.filter((t) => t.status !== 'done' && t.due_date && t.due_date < todayStr).length
+
+  // ---- Экран загрузки ----
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#faf7f5] text-purple-700 font-medium">
+        Загрузка…
+      </div>
+    )
+  }
+
+  // ---- Экран входа ----
+  if (!session) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-gradient-to-b from-purple-50 via-[#faf7f5] to-[#faf7f5]">
+        <div className="w-full max-w-sm bg-white rounded-3xl p-7 shadow-sm border border-purple-100">
+          <div className="w-12 h-12 rounded-2xl bg-purple-600 text-white flex items-center justify-center mb-4">
+            <Sparkles className="w-6 h-6" />
+          </div>
+          <h1 className="text-2xl font-bold text-stone-800">Привет, Арай</h1>
+          <p className="text-sm text-stone-500 mt-1 mb-6">
+            {isSignUp ? 'Создайте личный аккаунт' : 'Войдите, чтобы открыть календарь и задачи'}
+          </p>
+
+          <form onSubmit={handleAuth} className="space-y-3">
+            <input
+              type="email"
+              required
+              placeholder="Почта (email)"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full rounded-2xl bg-stone-50 border border-stone-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400"
+            />
+            <input
+              type="password"
+              required
+              minLength={6}
+              placeholder="Пароль"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full rounded-2xl bg-stone-50 border border-stone-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400"
+            />
+            {authError && <p className="text-xs text-rose-600">{authError}</p>}
+            {authMsg && <p className="text-xs text-emerald-700">{authMsg}</p>}
+            <button
+              type="submit"
+              className="w-full rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-semibold py-3.5 text-sm transition"
+            >
+              {isSignUp ? 'Создать аккаунт' : 'Войти'}
+            </button>
+          </form>
+
+          <button
+            onClick={() => {
+              setIsSignUp(!isSignUp)
+              setAuthError('')
+              setAuthMsg('')
+            }}
+            className="w-full text-center text-xs text-purple-700 font-medium mt-4"
+          >
+            {isSignUp ? 'Уже есть аккаунт? Войти' : 'Первый раз? Создать аккаунт'}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // ---- Экран PIN-кода ----
+  if (isLocked) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-gradient-to-b from-purple-100/60 to-[#faf7f5]">
+        <div className="w-12 h-12 rounded-2xl bg-purple-600 text-white flex items-center justify-center mb-4">
+          <Lock className="w-6 h-6" />
+        </div>
+        <h2 className="text-xl font-bold text-stone-800">Привет, {settings.display_name}</h2>
+        <p className="text-sm text-stone-500 mt-1 mb-6">Введите 4-значный PIN-код</p>
+        <div className="flex gap-3 mb-2">
+          {[0, 1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className={`w-3.5 h-3.5 rounded-full transition ${
+                pinInput.length > i ? 'bg-purple-600 scale-110' : 'bg-purple-200'
+              }`}
+            />
+          ))}
+        </div>
+        {pinError && <p className="text-xs text-rose-600 mb-3">{pinError}</p>}
+        <div className="grid grid-cols-3 gap-3 mt-4 w-64">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map((k, idx) =>
+            k === '' ? (
+              <div key={idx} />
+            ) : (
+              <button
+                key={idx}
+                onClick={() => (k === '⌫' ? setPinInput((p) => p.slice(0, -1)) : handlePinPress(k))}
+                className="h-16 rounded-2xl bg-white border border-purple-100 text-xl font-semibold text-stone-800 active:bg-purple-50"
+              >
+                {k}
+              </button>
+            )
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  // ---- Сетка календаря ----
+  const year = calMonth.getFullYear()
+  const month = calMonth.getMonth()
+  const firstDay = new Date(year, month, 1)
+  const startOffset = (firstDay.getDay() + 6) % 7
+  const daysCount = new Date(year, month + 1, 0).getDate()
+  const calCells = []
+  for (let i = 0; i < startOffset; i++) calCells.push(null)
+  for (let d = 1; d <= daysCount; d++) calCells.push(toISO(new Date(year, month, d)))
+
+  // ---- Фильтрация задач ----
+  const filteredTasks = tasks.filter((t) => {
+    if (taskFilter === 'today') return t.status !== 'done' && t.due_date === todayStr
+    if (taskFilter === 'deadlines') return t.status !== 'done' && t.is_deadline
+    if (taskFilter === 'done') return t.status === 'done'
+    return t.status !== 'done'
+  })
+
+  return (
+    <div className="min-h-screen bg-[#faf7f5] text-stone-800 pb-24 max-w-md mx-auto relative">
+      {/* Шапка */}
+      <header className="px-5 pt-6 pb-3 flex items-center justify-between">
+        <div>
+          <p className="text-xs text-purple-600 font-medium">Личный помощник</p>
+          <h1 className="text-2xl font-bold tracking-tight">Привет, {settings.display_name}</h1>
+        </div>
+        {dataLoading && <span className="text-xs text-stone-400">Обновление…</span>}
+      </header>
+
+      <main className="px-4 space-y-4">
+        {/* ВКЛАДКА: СЕГОДНЯ */}
+        {tab === 'today' && (
+          <>
+            <div className="bg-gradient-to-br from-purple-600 to-violet-500 text-white rounded-3xl p-5 shadow-sm">
+              <p className="text-xs uppercase tracking-wider text-purple-100">График 21/21</p>
+              <h2 className="text-xl font-bold mt-1">
+                {todayWork.isWork
+                  ? `Вахта${todayWork.dayInBlock ? ` · день ${todayWork.dayInBlock} из 21` : ''}`
+                  : `Выходной${todayWork.dayInBlock ? ` · день ${todayWork.dayInBlock} из 21` : ''}`}
+              </h2>
+              <p className="text-xs text-purple-100 mt-1">
+                {todayWork.isWork ? `Смена: ${todayWork.hours} ч.` : 'Можно отдохнуть и восстановить силы'}
+              </p>
+            </div>
+
+            <div className="bg-white rounded-3xl p-5 border border-purple-100 shadow-sm flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-purple-700 text-xs font-semibold">
+                  <Droplets className="w-4 h-4" />
+                  <span>Цикл</span>
+                </div>
+                <p className="text-sm font-semibold text-stone-800 mt-1">
+                  {activeCycle
+                    ? `Идёт с ${activeCycle.start_date}`
+                    : nextCycleEstimate
+                    ? `Примерно следующий: ${nextCycleEstimate}`
+                    : 'Пока нет записей'}
+                </p>
+                <p className="text-[11px] text-stone-400 mt-0.5">
+                  Ср. длина: {avgCycleLen} дн. · прогноз примерный, не для контрацепции
+                </p>
+              </div>
+              <button
+                onClick={toggleCycle}
+                className={`shrink-0 px-4 py-2.5 rounded-2xl text-xs font-semibold transition ${
+                  activeCycle
+                    ? 'bg-purple-100 text-purple-800'
+                    : 'bg-purple-600 text-white'
+                }`}
+              >
+                {activeCycle ? 'Завершить' : 'Начался'}
+              </button>
+            </div>
+
+            <div className="bg-white rounded-3xl p-5 border border-stone-100 shadow-sm">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="font-semibold text-stone-800">Задачи на сегодня</h3>
+                <span className="text-xs text-stone-400">{todayTasks.length}</span>
+              </div>
+              {todayTasks.length === 0 ? (
+                <p className="text-sm text-stone-400 py-2">На сегодня задач нет — можно выдохнуть.</p>
+              ) : (
+                <div className="space-y-2">
+                  {todayTasks.map((t) => (
+                    <div
+                      key={t.id}
+                      onClick={() => toggleTaskDone(t)}
+                      className="flex items-center gap-3 p-3 rounded-2xl bg-stone-50 active:bg-purple-50 cursor-pointer"
+                    >
+                      <div
+                        className={`w-5 h-5 rounded-lg border flex items-center justify-center ${
+                          t.status === 'done'
+                            ? 'bg-purple-600 border-purple-600 text-white'
+                            : 'border-stone-300 bg-white'
+                        }`}
+                      >
+                        {t.status === 'done' && <Check className="w-3.5 h-3.5" />}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className={`text-sm truncate ${t.status === 'done' ? 'line-through text-stone-400' : ''}`}>
+                          {t.title}
+                        </p>
+                        {(t.due_time || t.is_deadline) && (
+                          <p className="text-[11px] text-purple-600">
+                            {t.is_deadline ? 'Дедлайн ' : ''}
+                            {t.due_time ? t.due_time.slice(0, 5) : ''}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* ВКЛАДКА: КАЛЕНДАРЬ */}
+        {tab === 'calendar' && (
+          <div className="bg-white rounded-3xl p-4 border border-purple-100 shadow-sm">
+            <div className="flex items-center justify-between mb-4">
+              <button
+                onClick={() => setCalMonth(new Date(year, month - 1, 1))}
+                className="p-2 rounded-xl hover:bg-purple-50"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <h2 className="font-bold text-stone-800">
+                {MONTHS_RU[month]} {year}
+              </h2>
+              <button
+                onClick={() => setCalMonth(new Date(year, month + 1, 1))}
+                className="p-2 rounded-xl hover:bg-purple-50"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center text-[11px] text-stone-400 mb-2">
+              {WEEKDAYS_RU.map((w) => (
+                <div key={w}>{w}</div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7 gap-1">
+              {calCells.map((dateStr, idx) => {
+                if (!dateStr) return <div key={idx} />
+                const ws = getWorkStatus(dateStr)
+                const fact = isCycleFact(dateStr)
+                const est = !fact && isCycleForecast(dateStr)
+                const hasTask = tasks.some((t) => t.due_date === dateStr && t.status !== 'done')
+                const isToday = dateStr === todayStr
+                return (
+                  <button
+                    key={dateStr}
+                    onClick={() => setSelectedDay(dateStr)}
+                    className={`h-11 rounded-2xl flex flex-col items-center justify-center relative text-sm transition ${
+                      ws.isWork ? 'bg-purple-100/70 text-purple-900' : 'bg-stone-50 text-stone-600'
+                    } ${isToday ? 'ring-2 ring-purple-600 font-bold' : ''} ${
+                      est ? 'border border-dashed border-fuchsia-400' : ''
+                    }`}
+                  >
+                    <span>{Number(dateStr.slice(8))}</span>
+                    <div className="flex gap-1 mt-0.5">
+                      {fact && <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-600" />}
+                      {hasTask && <span className="w-1.5 h-1.5 rounded-full bg-purple-600" />}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="flex flex-wrap gap-3 mt-4 text-[11px] text-stone-500">
+              <span className="flex items-center gap-1">
+                <i className="w-2.5 h-2.5 rounded bg-purple-100 inline-block" /> Вахта
+              </span>
+              <span className="flex items-center gap-1">
+                <i className="w-2 h-2 rounded-full bg-fuchsia-600 inline-block" /> Цикл
+              </span>
+              <span className="flex items-center gap-1">
+                <i className="w-2.5 h-2.5 rounded border border-dashed border-fuchsia-400 inline-block" /> Прогноз
+              </span>
+              <span className="flex items-center gap-1">
+                <i className="w-2 h-2 rounded-full bg-purple-600 inline-block" /> Задача
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* ВКЛАДКА: ЗАДАЧИ */}
+        {tab === 'tasks' && (
+          <div className="space-y-3">
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {[
+                ['today', 'Сегодня'],
+                ['all', 'Все'],
+                ['deadlines', 'Дедлайны'],
+                ['done', 'Готово'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => setTaskFilter(id)}
+                  className={`px-4 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap ${
+                    taskFilter === id
+                      ? 'bg-purple-600 text-white'
+                      : 'bg-white text-stone-600 border border-stone-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-2">
+              {filteredTasks.length === 0 ? (
+                <div className="bg-white rounded-3xl p-6 text-center text-sm text-stone-400 border border-stone-100">
+                  В этом списке пока пусто
+                </div>
+              ) : (
+                filteredTasks.map((t) => (
+                  <div
+                    key={t.id}
+                    className="bg-white rounded-2xl p-4 border border-stone-100 flex items-start gap-3"
+                  >
+                    <button
+                      onClick={() => toggleTaskDone(t)}
+                      className={`mt-0.5 w-5 h-5 rounded-lg border flex items-center justify-center shrink-0 ${
+                        t.status === 'done'
+                          ? 'bg-purple-600 border-purple-600 text-white'
+                          : 'border-stone-300'
+                      }`}
+                    >
+                      {t.status === 'done' && <Check className="w-3.5 h-3.5" />}
+                    </button>
+                    <div className="flex-1 min-w-0">
+                      <p className={`text-sm font-medium ${t.status === 'done' ? 'line-through text-stone-400' : ''}`}>
+                        {t.title}
+                      </p>
+                      <div className="flex flex-wrap gap-2 mt-1 text-[11px] text-stone-400">
+                        {t.due_date && (
+                          <span className="flex items-center gap-1">
+                            <Clock className="w-3 h-3" /> {t.due_date}
+                          </span>
+                        )}
+                        {t.is_deadline && <span className="text-rose-600 font-semibold">Дедлайн</span>}
+                        {t.postponed_count > 0 && <span>Перенесено: {t.postponed_count}</span>}
+                      </div>
+                    </div>
+                    <div className="flex gap-1">
+                      {t.status !== 'done' && (
+                        <button
+                          onClick={() => postponeTask(t)}
+                          title="Перенести на завтра"
+                          className="text-[11px] px-2.5 py-1.5 rounded-xl bg-purple-50 text-purple-700 font-medium"
+                        >
+                          +1 д.
+                        </button>
+                      )}
+                      <button
+                        onClick={() => deleteTask(t.id)}
+                        className="p-1.5 text-stone-300 hover:text-rose-500"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ВКЛАДКА: РЕЛАКС */}
+        {tab === 'relax' && (
+          <div className="space-y-4">
+            <div className="bg-gradient-to-br from-violet-100 to-purple-50 rounded-3xl p-5 border border-purple-100">
+              <h2 className="font-bold text-purple-900">Звуки природы</h2>
+              <p className="text-xs text-purple-700/80 mt-1">
+                Мягкий фон прямо в браузере — работает без интернета и скачивания файлов.
+              </p>
+              <div className="flex items-center gap-2 mt-4 flex-wrap">
+                <span className="text-xs text-purple-800 font-medium">Таймер сна:</span>
+                {[10, 20, 30].map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => startSleepTimer(m)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
+                      sleepTimer === m ? 'bg-purple-600 text-white' : 'bg-white text-purple-700'
+                    }`}
+                  >
+                    {m} мин
+                  </button>
+                ))}
+                {Object.values(activeSounds).some(Boolean) && (
+                  <button
+                    onClick={stopAllSounds}
+                    className="ml-auto px-3 py-1.5 rounded-xl text-xs font-semibold bg-stone-800 text-white"
+                  >
+                    Стоп
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3">
+              {[
+                { key: 'rain', label: 'Дождь', Icon: Droplets },
+                { key: 'wind', label: 'Ветер', Icon: Wind },
+                { key: 'river', label: 'Река', Icon: Waves },
+                { key: 'birds', label: 'Лёгкий бриз', Icon: Bird },
+              ].map(({ key, label, Icon }) => {
+                const on = !!activeSounds[key]
+                return (
+                  <div
+                    key={key}
+                    className={`bg-white rounded-2xl p-4 border transition ${
+                      on ? 'border-purple-400 shadow-sm' : 'border-stone-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${on ? 'bg-purple-600 text-white' : 'bg-purple-50 text-purple-600'}`}>
+                          <Icon className="w-5 h-5" />
+                        </div>
+                        <span className="font-semibold text-sm">{label}</span>
+                      </div>
+                      <button
+                        onClick={() => toggleSound(key)}
+                        className={`p-2.5 rounded-xl ${on ? 'bg-purple-100 text-purple-700' : 'bg-stone-100 text-stone-600'}`}
+                      >
+                        {on ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2 mt-3">
+                      <Volume2 className="w-4 h-4 text-stone-400" />
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.05"
+                        value={volumes[key]}
+                        onChange={(e) => changeVolume(key, Number(e.target.value))}
+                        className="w-full accent-purple-600"
+                      />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ВКЛАДКА: СВОДКА И НАСТРОЙКИ */}
+        {tab === 'settings' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="bg-white rounded-2xl p-3 border border-purple-100 text-center">
+                <p className="text-[11px] text-stone-400">Цикл (ср.)</p>
+                <p className="text-lg font-bold text-purple-700">{avgCycleLen} дн.</p>
+              </div>
+              <div className="bg-white rounded-2xl p-3 border border-purple-100 text-center">
+                <p className="text-[11px] text-stone-400">Часы / мес</p>
+                <p className="text-lg font-bold text-purple-700">{monthHours} ч.</p>
+              </div>
+              <div className="bg-white rounded-2xl p-3 border border-purple-100 text-center">
+                <p className="text-[11px] text-stone-400">Задачи</p>
+                <p className="text-lg font-bold text-purple-700">
+                  {doneCount}/{overdueCount}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-3xl p-5 border border-stone-100 space-y-4">
+              <h3 className="font-semibold text-sm">Настройки графика 21/21</h3>
+              <div>
+                <label className="text-xs text-stone-500">Дата начала вахты</label>
+                <input
+                  type="date"
+                  value={settings.rotation_start_date || ''}
+                  onChange={(e) => saveSettings({ rotation_start_date: e.target.value })}
+                  className="w-full mt-1 rounded-xl border border-stone-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-stone-500">Длительность смены (часов)</label>
+                <input
+                  type="number"
+                  value={settings.shift_hours}
+                  onChange={(e) => saveSettings({ shift_hours: Number(e.target.value) })}
+                  className="w-full mt-1 rounded-xl border border-stone-200 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="bg-white rounded-3xl p-5 border border-stone-100 space-y-3">
+              <h3 className="font-semibold text-sm">Защита и резервные копии</h3>
+              <button
+                onClick={() => {
+                  const pin = prompt('Введите новый 4-значный PIN-код (оставьте пустым, чтобы выключить):')
+                  if (pin === null) return
+                  if (!pin.trim()) saveSettings({ pin_enabled: false, pin_hash: '' })
+                  else if (/^\d{4}$/.test(pin.trim())) saveSettings({ pin_enabled: true, pin_hash: simpleHash(pin.trim()) })
+                  else alert('Нужно ровно 4 цифры')
+                }}
+                className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-purple-50 text-purple-800 text-sm font-medium"
+              >
+                <span className="flex items-center gap-2">
+                  <Lock className="w-4 h-4" /> PIN-код при входе
+                </span>
+                <span className="text-xs">{settings.pin_enabled ? 'Вкл' : 'Выкл'}</span>
+              </button>
+
+              <button
+                onClick={exportJSON}
+                className="w-full flex items-center gap-2 px-4 py-3 rounded-2xl bg-stone-50 text-stone-700 text-sm font-medium"
+              >
+                <Download className="w-4 h-4" /> Экспорт резервной копии (JSON)
+              </button>
+
+              <button
+                onClick={exportICS}
+                className="w-full flex items-center gap-2 px-4 py-3 rounded-2xl bg-stone-50 text-stone-700 text-sm font-medium"
+              >
+                <CalendarIcon className="w-4 h-4" /> Добавить задачи в Календарь iPhone (.ics)
+              </button>
+
+              <button
+                onClick={handleLogout}
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-rose-600 text-sm font-medium"
+              >
+                <LogOut className="w-4 h-4" /> Выйти из аккаунта
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Кнопка + */}
+      {(tab === 'today' || tab === 'tasks' || tab === 'calendar') && (
+        <button
+          onClick={() => {
+            setNewTaskDate(selectedDay || todayStr)
+            setShowAddModal(true)
+          }}
+          className="fixed bottom-24 right-5 w-14 h-14 rounded-full bg-purple-600 text-white shadow-lg flex items-center justify-center active:scale-95 transition"
+        >
+          <Plus className="w-6 h-6" />
+        </button>
+      )}
+
+      {/* Нижняя навигация */}
+      <nav className="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur border-t border-purple-100 max-w-md mx-auto">
+        <div className="grid grid-cols-5 py-2 pb-4">
+          {[
+            ['today', 'Сегодня', Home],
+            ['calendar', 'Календарь', CalendarIcon],
+            ['tasks', 'Задачи', CheckSquare],
+            ['relax', 'Релакс', Wind],
+            ['settings', 'Сводка', Settings],
+          ].map(([id, label, Icon]) => {
+            const active = tab === id
+            return (
+              <button
+                key={id}
+                onClick={() => setTab(id)}
+                className={`flex flex-col items-center gap-1 text-[10px] font-medium ${
+                  active ? 'text-purple-700' : 'text-stone-400'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span>{label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </nav>
+
+      {/* Шторка дня в календаре */}
+      {selectedDay && (
+        <div className="fixed inset-0 bg-black/30 flex items-end justify-center z-40" onClick={() => setSelectedDay(null)}>
+          <div
+            className="bg-white w-full max-w-md rounded-t-3xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-lg">{selectedDay}</h3>
+              <button onClick={() => setSelectedDay(null)}>
+                <X className="w-5 h-5 text-stone-400" />
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => toggleDayOverride(selectedDay, 'work')}
+                className={`flex-1 py-2.5 rounded-2xl text-xs font-semibold ${
+                  getWorkStatus(selectedDay).isWork ? 'bg-purple-600 text-white' : 'bg-stone-100 text-stone-700'
+                }`}
+              >
+                Поставить вахту
+              </button>
+              <button
+                onClick={() => toggleDayOverride(selectedDay, 'off')}
+                className={`flex-1 py-2.5 rounded-2xl text-xs font-semibold ${
+                  !getWorkStatus(selectedDay).isWork ? 'bg-purple-600 text-white' : 'bg-stone-100 text-stone-700'
+                }`}
+              >
+                Поставить выходной
+              </button>
+            </div>
+            <button
+              onClick={() => {
+                setNewTaskDate(selectedDay)
+                setShowAddModal(true)
+              }}
+              className="w-full py-3 rounded-2xl bg-purple-50 text-purple-700 text-sm font-semibold"
+            >
+              + Добавить задачу на этот день
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Модалка добавления задачи */}
+      {showAddModal && (
+        <div className="fixed inset-0 bg-black/30 flex items-end justify-center z-50" onClick={() => setShowAddModal(false)}>
+          <form
+            onSubmit={addTask}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md rounded-t-3xl p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold">Новая задача</h3>
+              <button type="button" onClick={() => setShowAddModal(false)}>
+                <X className="w-5 h-5 text-stone-400" />
+              </button>
+            </div>
+            <input
+              autoFocus
+              required
+              placeholder="Что нужно сделать?"
+              value={newTaskTitle}
+              onChange={(e) => setNewTaskTitle(e.target.value)}
+              className="w-full rounded-2xl border border-stone-200 px-4 py-3 text-sm"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="date"
+                value={newTaskDate}
+                onChange={(e) => setNewTaskDate(e.target.value)}
+                className="rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+              />
+              <input
+                type="time"
+                value={newTaskTime}
+                onChange={(e) => setNewTaskTime(e.target.value)}
+                className="rounded-2xl border border-stone-200 px-3 py-2.5 text-sm"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-sm text-stone-600">
+              <input
+                type="checkbox"
+                checked={newTaskDeadline}
+                onChange={(e) => setNewTaskDeadline(e.target.checked)}
+                className="accent-purple-600 w-4 h-4"
+              />
+              Отметить как дедлайн
+            </label>
+            <button
+              type="submit"
+              className="w-full py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm"
+            >
+              Сохранить
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  )
+}
