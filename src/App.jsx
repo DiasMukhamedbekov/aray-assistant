@@ -30,6 +30,8 @@ import {
   ListMusic,
   Music,
   Square,
+  BookOpen,
+  ArrowRightCircle,
 } from 'lucide-react'
 import { supabase } from './lib/supabase'
 import { RELAX_TRACKS } from './data/relaxTracks'
@@ -73,6 +75,24 @@ const PLAYBACK_MODES = [
   { id: 'shuffle', label: 'Вразброс', Icon: Shuffle },
 ]
 
+const JOURNAL_CATEGORIES = [
+  { id: 'all', label: 'Все' },
+  { id: 'wish', label: 'Желания' },
+  { id: 'dream', label: 'Мечты' },
+  { id: 'thought', label: 'Мысли' },
+  { id: 'gratitude', label: 'Благодарности' },
+  { id: 'goal', label: 'Цели' },
+]
+
+const getTimeGreeting = (name) => {
+  const cleanName = name || 'Bubu 💜'
+  const h = new Date().getHours()
+  if (h >= 5 && h < 12) return `Доброго утречка, ${cleanName}! Как спалось?`
+  if (h >= 12 && h < 17) return `Добрый день, ${cleanName}! Я рада тебя видеть.`
+  if (h >= 17 && h < 23) return `Добрый вечер, ${cleanName}! Как день проходит?`
+  return `Доброй ночи, ${cleanName}! Готовишься ко сну?`
+}
+
 export default function App() {
   const [session, setSession] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
@@ -93,7 +113,7 @@ export default function App() {
   const [tab, setTab] = useState('today')
   const [dataLoading, setDataLoading] = useState(false)
   const [settings, setSettings] = useState({
-    display_name: 'Арай',
+    display_name: 'Bubu 💜',
     rotation_start_date: toISO(new Date()),
     shift_hours: 11,
     pin_enabled: false,
@@ -102,6 +122,25 @@ export default function App() {
   const [cycles, setCycles] = useState([])
   const [overrides, setOverrides] = useState({})
   const [tasks, setTasks] = useState([])
+
+  // Journal state (локальный фоллбэк до подключения таблицы journal_entries)
+  const [journal, setJournal] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('bubu_journal') || '[]')
+    } catch {
+      return []
+    }
+  })
+  const [journalFilter, setJournalFilter] = useState('all')
+  const [showJournalModal, setShowJournalModal] = useState(false)
+  const [editingNote, setEditingNote] = useState(null)
+  const [noteForm, setNoteForm] = useState({ category: 'wish', title: '', body: '' })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('bubu_journal', JSON.stringify(journal))
+    } catch {}
+  }, [journal])
 
   // Theme
   const todayStr = toISO(new Date())
@@ -184,10 +223,10 @@ export default function App() {
   const [cycleForm, setCycleForm] = useState({ start_date: todayStr, end_date: '' })
 
   // Relax UI (HTML5 <audio> + режимы + Media Session + таймер + fade-out)
-  const [relaxCategory, setRelaxCategory] = useState('all') // 'all' | 'music' | 'nature'
+  const [relaxCategory, setRelaxCategory] = useState('all')
   const [currentTrackIdx, setCurrentTrackIdx] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
-  const [playbackMode, setPlaybackMode] = useState('all') // 'repeat-one' | 'once' | 'all' | 'shuffle'
+  const [playbackMode, setPlaybackMode] = useState('all')
   const [volume, setVolume] = useState(0.7)
   const [sleepMinutes, setSleepMinutes] = useState(null)
   const [remainingSec, setRemainingSec] = useState(0)
@@ -203,7 +242,6 @@ export default function App() {
     return RELAX_TRACKS.filter((t) => t.category === relaxCategory)
   }, [relaxCategory])
 
-  // Привязка громкости к <audio> (не перезаписываем во время fade-out)
   useEffect(() => {
     if (!isFadingRef.current) {
       preFadeVolumeRef.current = volume
@@ -211,7 +249,6 @@ export default function App() {
     }
   }, [volume])
 
-  // Переключение источника при смене трека
   useEffect(() => {
     const audio = audioRef.current
     if (!audio || !currentTrack) return
@@ -225,7 +262,6 @@ export default function App() {
     }
   }, [currentTrackIdx])
 
-  // Обратный отсчёт таймера сна с плавным затуханием в последние 10 секунд
   useEffect(() => {
     if (remainingSec <= 0) return
     const id = setInterval(() => {
@@ -368,14 +404,13 @@ export default function App() {
     setRemainingSec(mins * 60)
   }
 
-  // Media Session для экрана блокировки iPhone и Пункта управления
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !currentTrack) return
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: currentTrack.title,
         artist: 'Релакс · Личный помощник',
-        album: 'Арай',
+        album: 'BubuApp',
         artwork: [
           { src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
         ],
@@ -428,7 +463,7 @@ export default function App() {
     } else {
       const def = {
         user_id: userId,
-        display_name: 'Арай',
+        display_name: 'Bubu 💜',
         rotation_start_date: todayStr,
         shift_hours: 11,
         pin_enabled: false,
@@ -749,6 +784,67 @@ export default function App() {
     if (editingTask?.id === taskId) setEditingTask(null)
   }
 
+  // ---- Дневник / Заметки ----
+  const openNewNoteModal = () => {
+    setEditingNote(null)
+    setNoteForm({
+      category: journalFilter === 'all' ? 'wish' : journalFilter,
+      title: '',
+      body: '',
+    })
+    setShowJournalModal(true)
+  }
+
+  const openEditNoteModal = (note) => {
+    setEditingNote(note)
+    setNoteForm({
+      category: note.category || 'thought',
+      title: note.title || '',
+      body: note.body || '',
+    })
+    setShowJournalModal(true)
+  }
+
+  const saveNoteForm = (e) => {
+    e.preventDefault()
+    if (!noteForm.title.trim() && !noteForm.body.trim()) return
+    const now = new Date().toISOString()
+    if (editingNote) {
+      setJournal((prev) =>
+        prev.map((n) => (n.id === editingNote.id ? { ...n, ...noteForm, updated_at: now } : n))
+      )
+    } else {
+      setJournal((prev) => [
+        {
+          id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+          ...noteForm,
+          created_at: now,
+          updated_at: now,
+        },
+        ...prev,
+      ])
+    }
+    setShowJournalModal(false)
+    setEditingNote(null)
+  }
+
+  const deleteNote = (noteId) => {
+    if (!confirm('Удалить эту запись?')) return
+    setJournal((prev) => prev.filter((n) => n.id !== noteId))
+    if (editingNote?.id === noteId) {
+      setShowJournalModal(false)
+      setEditingNote(null)
+    }
+  }
+
+  const convertNoteToTask = (note, asDeadline = false) => {
+    setNewTaskTitle(note.title?.trim() || note.body?.trim().slice(0, 80) || '')
+    setNewTaskDate(todayStr)
+    setNewTaskTime('')
+    setNewTaskDeadline(asDeadline)
+    setShowAddModal(true)
+  }
+
   // ---- Настройки ----
   const saveSettings = async (patch) => {
     const next = { ...settings, ...patch, user_id: session.user.id }
@@ -759,12 +855,19 @@ export default function App() {
 
   // ---- Экспорт JSON и ICS ----
   const exportJSON = () => {
-    const payload = { exported_at: new Date().toISOString(), settings, cycles, overrides, tasks }
+    const payload = {
+      exported_at: new Date().toISOString(),
+      settings,
+      cycles,
+      overrides,
+      tasks,
+      journal,
+    }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `aray-backup-${todayStr}.json`
+    a.download = `bubu-backup-${todayStr}.json`
     a.click()
   }
 
@@ -828,7 +931,7 @@ export default function App() {
           <div className="w-12 h-12 rounded-2xl bg-purple-600 text-white flex items-center justify-center mb-4">
             <Sparkles className="w-6 h-6" />
           </div>
-          <h1 className="text-2xl font-bold">Привет, Арай</h1>
+          <h1 className="text-2xl font-bold">Привет, Bubu 💜</h1>
           <p className={`text-sm mt-1 mb-6 ${ui.mutedSoft}`}>
             {isSignUp ? 'Создайте личный аккаунт' : 'Войдите, чтобы открыть календарь и задачи'}
           </p>
@@ -942,11 +1045,14 @@ export default function App() {
     return t.status !== 'done'
   })
 
+  const filteredJournal = journal.filter(
+    (n) => journalFilter === 'all' || n.category === journalFilter
+  )
+
   const showMiniPlayer = (isPlaying || remainingSec > 0) && tab !== 'relax'
 
   return (
     <div className={`min-h-screen ${showMiniPlayer ? 'pb-40' : 'pb-24'} max-w-md mx-auto relative transition-colors ${ui.appBg}`}>
-      {/* Скрытый HTML5 <audio> для фоновой работы на iPhone */}
       <audio
         ref={audioRef}
         playsInline
@@ -956,13 +1062,27 @@ export default function App() {
         onPlay={() => setIsPlaying(true)}
       />
 
-      {/* Шапка */}
-      <header className="px-5 pt-6 pb-3 flex items-center justify-between">
-        <div>
-          <p className={`text-xs font-medium ${ui.accentText}`}>Личный помощник</p>
-          <h1 className="text-2xl font-bold tracking-tight">Привет, {settings.display_name}</h1>
+      {/* Шапка с живой аватаркой и приветствием по времени суток */}
+      <header className="px-5 pt-6 pb-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <img
+            src="/avatar-bubu.png"
+            alt="Bubu"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none'
+            }}
+            className={`w-12 h-12 rounded-2xl object-cover border border-purple-200/40 shrink-0 active:scale-95 transition-transform ${
+              isPlaying ? 'bubu-listening' : 'bubu-float'
+            }`}
+          />
+          <div className="min-w-0">
+            <p className={`text-xs font-medium ${ui.accentText}`}>Личный помощник</p>
+            <h1 className="text-lg font-bold tracking-tight leading-snug">
+              {getTimeGreeting(settings.display_name)}
+            </h1>
+          </div>
         </div>
-        {dataLoading && <span className={`text-xs ${ui.muted}`}>Обновление…</span>}
+        {dataLoading && <span className={`text-xs shrink-0 ${ui.muted}`}>Обновление…</span>}
       </header>
 
       <main className="px-4 space-y-4">
@@ -1239,10 +1359,93 @@ export default function App() {
           </div>
         )}
 
+        {/* ВКЛАДКА: ДНЕВНИК */}
+        {tab === 'journal' && (
+          <div className="space-y-3">
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {JOURNAL_CATEGORIES.map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setJournalFilter(id)}
+                  className={`px-4 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap ${
+                    journalFilter === id ? 'bg-purple-600 text-white' : `border ${ui.card}`
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-2">
+              {filteredJournal.length === 0 ? (
+                <div className={`rounded-3xl p-6 text-center text-sm border ${ui.card}`}>
+                  <span className={ui.muted}>Записей пока нет — нажмите «+», чтобы добавить</span>
+                </div>
+              ) : (
+                filteredJournal.map((n) => {
+                  const catLabel =
+                    JOURNAL_CATEGORIES.find((c) => c.id === n.category)?.label || 'Заметка'
+                  return (
+                    <div key={n.id} className={`rounded-2xl p-4 border space-y-2 ${ui.card}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className={`inline-block px-2 py-0.5 rounded-lg text-[10px] font-semibold mb-1 ${ui.accentBadge}`}>
+                            {catLabel}
+                          </span>
+                          {n.title && <p className="text-sm font-semibold">{n.title}</p>}
+                          {n.body && (
+                            <p className={`text-xs mt-1 whitespace-pre-wrap ${ui.mutedSoft}`}>
+                              {n.body}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditNoteModal(n)}
+                            className={`p-1.5 ${ui.muted} hover:text-purple-400`}
+                            title="Редактировать"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteNote(n.id)}
+                            className={`p-1.5 ${ui.muted} hover:text-rose-400`}
+                            title="Удалить"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => convertNoteToTask(n, false)}
+                          className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium ${ui.subtle}`}
+                        >
+                          <ArrowRightCircle className="w-3.5 h-3.5" /> В задачи
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => convertNoteToTask(n, true)}
+                          className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium ${ui.accentBadge}`}
+                        >
+                          <Clock className="w-3.5 h-3.5" /> В дедлайн
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        )}
+
         {/* ВКЛАДКА: РЕЛАКС */}
         {tab === 'relax' && (
           <div className="space-y-4">
-            {/* Карточка текущего трека */}
             <div
               className={`rounded-3xl p-5 border space-y-4 ${
                 isDark
@@ -1264,7 +1467,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Управление воспроизведением */}
               <div className="flex items-center justify-center gap-4">
                 <button
                   type="button"
@@ -1302,7 +1504,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Громкость */}
               <div className="flex items-center gap-2">
                 <Volume2 className={`w-4 h-4 ${ui.muted}`} />
                 <input
@@ -1316,7 +1517,6 @@ export default function App() {
                 />
               </div>
 
-              {/* Таймер сна */}
               <div className="flex items-center gap-2 flex-wrap">
                 <span className={`text-xs font-medium ${ui.mutedSoft}`}>Таймер сна:</span>
                 {[10, 20, 30].map((m) => (
@@ -1343,7 +1543,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Режимы воспроизведения */}
             <div className={`rounded-3xl p-4 border space-y-2.5 ${ui.card}`}>
               <p className={`text-xs font-semibold ${ui.mutedSoft}`}>Режим воспроизведения</p>
               <div className="grid grid-cols-2 gap-2">
@@ -1366,7 +1565,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Фильтр списка треков */}
             <div className="flex gap-2">
               {[
                 ['all', 'Все'],
@@ -1386,7 +1584,6 @@ export default function App() {
               ))}
             </div>
 
-            {/* Список треков */}
             <div className="space-y-2">
               {visibleTracks.map((track) => {
                 const realIdx = RELAX_TRACKS.findIndex((t) => t.id === track.id)
@@ -1450,7 +1647,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Переключатель светлой / тёмной темы */}
             <div className={`rounded-3xl p-5 border space-y-3 ${ui.card}`}>
               <h3 className="font-semibold text-sm">Оформление</h3>
               <div className="grid grid-cols-3 gap-2">
@@ -1473,7 +1669,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* История и редактирование цикла */}
             <div className={`rounded-3xl p-5 border space-y-3 ${ui.card}`}>
               <div className="flex items-center justify-between">
                 <h3 className="font-semibold text-sm">История цикла</h3>
@@ -1625,9 +1820,13 @@ export default function App() {
       )}
 
       {/* Кнопка + */}
-      {(tab === 'today' || tab === 'tasks' || tab === 'calendar') && (
+      {(tab === 'today' || tab === 'tasks' || tab === 'calendar' || tab === 'journal') && (
         <button
           onClick={() => {
+            if (tab === 'journal') {
+              openNewNoteModal()
+              return
+            }
             setNewTaskDate(selectedDay || todayStr)
             setShowAddModal(true)
           }}
@@ -1641,11 +1840,12 @@ export default function App() {
 
       {/* Нижняя навигация */}
       <nav className={`fixed bottom-0 inset-x-0 backdrop-blur border-t max-w-md mx-auto ${ui.nav}`}>
-        <div className="grid grid-cols-5 py-2 pb-4">
+        <div className="grid grid-cols-6 py-2 pb-4">
           {[
             ['today', 'Сегодня', Home],
             ['calendar', 'Календарь', CalendarIcon],
             ['tasks', 'Задачи', CheckSquare],
+            ['journal', 'Дневник', BookOpen],
             ['relax', 'Релакс', Wind],
             ['settings', 'Сводка', Settings],
           ].map(([id, label, Icon]) => {
@@ -1659,7 +1859,7 @@ export default function App() {
                 }`}
               >
                 <Icon className="w-5 h-5" />
-                <span>{label}</span>
+                <span className="truncate max-w-full px-0.5">{label}</span>
               </button>
             )
           })}
@@ -1832,6 +2032,75 @@ export default function App() {
               >
                 Удалить
               </button>
+              <button type="submit" className="flex-1 py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm">
+                Сохранить
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Модалка добавления / редактирования записи дневника */}
+      {showJournalModal && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-end justify-center z-50"
+          onClick={() => {
+            setShowJournalModal(false)
+            setEditingNote(null)
+          }}
+        >
+          <form
+            onSubmit={saveNoteForm}
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md rounded-t-3xl p-5 space-y-3 ${ui.sheet}`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold">{editingNote ? 'Изменить запись' : 'Новая запись'}</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowJournalModal(false)
+                  setEditingNote(null)
+                }}
+              >
+                <X className={`w-5 h-5 ${ui.muted}`} />
+              </button>
+            </div>
+            <select
+              value={noteForm.category}
+              onChange={(e) => setNoteForm((p) => ({ ...p, category: e.target.value }))}
+              className={`w-full rounded-2xl border px-3 py-2.5 text-sm ${ui.input}`}
+            >
+              {JOURNAL_CATEGORIES.filter((c) => c.id !== 'all').map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <input
+              autoFocus
+              placeholder="Заголовок (коротко)"
+              value={noteForm.title}
+              onChange={(e) => setNoteForm((p) => ({ ...p, title: e.target.value }))}
+              className={`w-full rounded-2xl border px-4 py-3 text-sm ${ui.input}`}
+            />
+            <textarea
+              rows={4}
+              placeholder="Опиши желание, мечту, мысль, цель или благодарность…"
+              value={noteForm.body}
+              onChange={(e) => setNoteForm((p) => ({ ...p, body: e.target.value }))}
+              className={`w-full rounded-2xl border px-4 py-3 text-sm resize-none ${ui.input}`}
+            />
+            <div className="flex gap-2 pt-1">
+              {editingNote && (
+                <button
+                  type="button"
+                  onClick={() => deleteNote(editingNote.id)}
+                  className="px-4 py-3 rounded-2xl bg-rose-500/15 text-rose-400 text-sm font-semibold"
+                >
+                  Удалить
+                </button>
+              )}
               <button type="submit" className="flex-1 py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm">
                 Сохранить
               </button>
