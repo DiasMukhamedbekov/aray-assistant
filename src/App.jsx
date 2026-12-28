@@ -1534,13 +1534,13 @@ export default function App() {
         {tab === 'journal' && (
           <div className="space-y-3">
             <div className={`rounded-3xl p-3 border ${ui.cardPurple}`}>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-3 gap-2">
                 {JOURNAL_CATEGORIES.map(({ id, label }) => (
                   <button
                     key={id}
                     type="button"
                     onClick={() => setJournalFilter(id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                    className={`w-full px-2 py-2 rounded-xl text-[11px] sm:text-xs font-semibold truncate text-center transition ${
                       journalFilter === id
                         ? 'bg-purple-600 text-white shadow-sm'
                         : `${ui.subtle} hover:opacity-90`
