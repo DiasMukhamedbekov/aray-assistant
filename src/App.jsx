@@ -84,6 +84,8 @@ const JOURNAL_CATEGORIES = [
   { id: 'goal', label: 'Цели' },
 ]
 
+const JOURNAL_STORAGE_KEY = 'bubu_journal'
+
 const getTimeGreeting = (name) => {
   const cleanName = name || 'Bubu 💜'
   const h = new Date().getHours()
@@ -123,24 +125,25 @@ export default function App() {
   const [overrides, setOverrides] = useState({})
   const [tasks, setTasks] = useState([])
 
-  // Journal state (локальный фоллбэк до подключения таблицы journal_entries)
+  // Journal state (облако Supabase + локальный фоллбэк)
   const [journal, setJournal] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem('bubu_journal') || '[]')
+      return JSON.parse(localStorage.getItem(JOURNAL_STORAGE_KEY) || '[]')
     } catch {
       return []
     }
   })
+  const [journalCloudReady, setJournalCloudReady] = useState(false)
   const [journalFilter, setJournalFilter] = useState('all')
   const [showJournalModal, setShowJournalModal] = useState(false)
   const [editingNote, setEditingNote] = useState(null)
   const [noteForm, setNoteForm] = useState({ category: 'wish', title: '', body: '' })
 
-  useEffect(() => {
+  const writeLocalJournal = (items) => {
     try {
-      localStorage.setItem('bubu_journal', JSON.stringify(journal))
+      localStorage.setItem(JOURNAL_STORAGE_KEY, JSON.stringify(items))
     } catch {}
-  }, [journal])
+  }
 
   // Theme
   const todayStr = toISO(new Date())
@@ -448,11 +451,12 @@ export default function App() {
 
   const loadAllData = async (userId) => {
     setDataLoading(true)
-    const [sRes, cRes, oRes, tRes] = await Promise.all([
+    const [sRes, cRes, oRes, tRes, jRes] = await Promise.all([
       supabase.from('user_settings').select('*').eq('user_id', userId).maybeSingle(),
       supabase.from('cycles').select('*').eq('user_id', userId).order('start_date', { ascending: false }),
       supabase.from('work_overrides').select('*').eq('user_id', userId),
       supabase.from('tasks').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
+      supabase.from('journal_entries').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
     ])
 
     if (sRes.data) {
@@ -480,6 +484,49 @@ export default function App() {
     })
     setOverrides(ovMap)
     setTasks(tRes.data || [])
+
+    if (!jRes.error) {
+      setJournalCloudReady(true)
+      const cloudJournal = jRes.data || []
+      if (cloudJournal.length > 0) {
+        setJournal(cloudJournal)
+        writeLocalJournal(cloudJournal)
+      } else {
+        // Одноразовый перенос локальных черновиков из localStorage в облако
+        let localDrafts = []
+        try {
+          localDrafts = JSON.parse(localStorage.getItem(JOURNAL_STORAGE_KEY) || '[]')
+        } catch {}
+        if (Array.isArray(localDrafts) && localDrafts.length > 0) {
+          const rows = localDrafts.map((n) => ({
+            user_id: userId,
+            category: JOURNAL_CATEGORIES.some((c) => c.id === n.category && c.id !== 'all')
+              ? n.category
+              : 'thought',
+            title: n.title || '',
+            body: n.body || '',
+            created_at: n.created_at || new Date().toISOString(),
+            updated_at: n.updated_at || new Date().toISOString(),
+          }))
+          const { data: inserted, error: insErr } = await supabase
+            .from('journal_entries')
+            .insert(rows)
+            .select()
+          if (!insErr && inserted?.length) {
+            setJournal(inserted)
+            writeLocalJournal(inserted)
+          } else {
+            setJournal(localDrafts)
+          }
+        } else {
+          setJournal([])
+          writeLocalJournal([])
+        }
+      }
+    } else {
+      setJournalCloudReady(false)
+    }
+
     setDataLoading(false)
   }
 
@@ -784,7 +831,7 @@ export default function App() {
     if (editingTask?.id === taskId) setEditingTask(null)
   }
 
-  // ---- Дневник / Заметки ----
+  // ---- Дневник / Заметки (Supabase + локальный фоллбэк) ----
   const openNewNoteModal = () => {
     setEditingNote(null)
     setNoteForm({
@@ -805,32 +852,80 @@ export default function App() {
     setShowJournalModal(true)
   }
 
-  const saveNoteForm = (e) => {
+  const saveNoteForm = async (e) => {
     e.preventDefault()
     if (!noteForm.title.trim() && !noteForm.body.trim()) return
     const now = new Date().toISOString()
-    if (editingNote) {
-      setJournal((prev) =>
-        prev.map((n) => (n.id === editingNote.id ? { ...n, ...noteForm, updated_at: now } : n))
-      )
-    } else {
-      setJournal((prev) => [
-        {
-          id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-          ...noteForm,
-          created_at: now,
-          updated_at: now,
-        },
-        ...prev,
-      ])
+    const payload = {
+      category: noteForm.category || 'thought',
+      title: noteForm.title.trim(),
+      body: noteForm.body.trim(),
+      updated_at: now,
     }
+
+    if (journalCloudReady && session?.user?.id) {
+      if (editingNote) {
+        const { data, error } = await supabase
+          .from('journal_entries')
+          .update(payload)
+          .eq('id', editingNote.id)
+          .select()
+          .single()
+        if (error) return alert('Ошибка сохранения записи: ' + error.message)
+        setJournal((prev) => {
+          const next = prev.map((n) => (n.id === editingNote.id ? data : n))
+          writeLocalJournal(next)
+          return next
+        })
+      } else {
+        const { data, error } = await supabase
+          .from('journal_entries')
+          .insert({ ...payload, user_id: session.user.id, created_at: now })
+          .select()
+          .single()
+        if (error) return alert('Ошибка добавления записи: ' + error.message)
+        setJournal((prev) => {
+          const next = [data, ...prev]
+          writeLocalJournal(next)
+          return next
+        })
+      }
+    } else {
+      if (editingNote) {
+        setJournal((prev) => {
+          const next = prev.map((n) => (n.id === editingNote.id ? { ...n, ...payload } : n))
+          writeLocalJournal(next)
+          return next
+        })
+      } else {
+        const localRow = {
+          id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+          ...payload,
+          created_at: now,
+        }
+        setJournal((prev) => {
+          const next = [localRow, ...prev]
+          writeLocalJournal(next)
+          return next
+        })
+      }
+    }
+
     setShowJournalModal(false)
     setEditingNote(null)
   }
 
-  const deleteNote = (noteId) => {
+  const deleteNote = async (noteId) => {
     if (!confirm('Удалить эту запись?')) return
-    setJournal((prev) => prev.filter((n) => n.id !== noteId))
+    if (journalCloudReady && session?.user?.id) {
+      const { error } = await supabase.from('journal_entries').delete().eq('id', noteId)
+      if (error) return alert('Ошибка удаления записи: ' + error.message)
+    }
+    setJournal((prev) => {
+      const next = prev.filter((n) => n.id !== noteId)
+      writeLocalJournal(next)
+      return next
+    })
     if (editingNote?.id === noteId) {
       setShowJournalModal(false)
       setEditingNote(null)
