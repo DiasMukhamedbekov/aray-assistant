@@ -32,6 +32,7 @@ import {
   Square,
   BookOpen,
   ArrowRightCircle,
+  Heart,
 } from 'lucide-react'
 import { supabase } from './lib/supabase'
 import { RELAX_TRACKS } from './data/relaxTracks'
@@ -86,13 +87,13 @@ const JOURNAL_CATEGORIES = [
 
 const JOURNAL_STORAGE_KEY = 'bubu_journal'
 
-const getTimeGreeting = (name) => {
+const getTimeGreetingParts = (name) => {
   const cleanName = name || 'Bubu 💜'
   const h = new Date().getHours()
-  if (h >= 5 && h < 12) return `Доброго утречка, ${cleanName}! Как спалось?`
-  if (h >= 12 && h < 17) return `Добрый день, ${cleanName}! Я рада тебя видеть.`
-  if (h >= 17 && h < 23) return `Добрый вечер, ${cleanName}! Как день проходит?`
-  return `Доброй ночи, ${cleanName}! Готовишься ко сну?`
+  if (h >= 5 && h < 12) return { title: `Доброго утречка, ${cleanName}!`, subtitle: 'Как спалось?' }
+  if (h >= 12 && h < 17) return { title: `Добрый день, ${cleanName}!`, subtitle: 'Я рада тебя видеть.' }
+  if (h >= 17 && h < 23) return { title: `Добрый вечер, ${cleanName}!`, subtitle: 'Как день проходит?' }
+  return { title: `Доброй ночи, ${cleanName}!`, subtitle: 'Готовишься ко сну?' }
 }
 
 export default function App() {
@@ -106,10 +107,13 @@ export default function App() {
   const [authError, setAuthError] = useState('')
   const [authMsg, setAuthMsg] = useState('')
 
-  // PIN lock
+  // PIN lock & setup modal
   const [isLocked, setIsLocked] = useState(false)
   const [pinInput, setPinInput] = useState('')
   const [pinError, setPinError] = useState('')
+  const [showPinModal, setShowPinModal] = useState(false)
+  const [newPinValue, setNewPinValue] = useState('')
+  const [pinSetupError, setPinSetupError] = useState('')
 
   // App state
   const [tab, setTab] = useState('today')
@@ -125,7 +129,7 @@ export default function App() {
   const [overrides, setOverrides] = useState({})
   const [tasks, setTasks] = useState([])
 
-  // Journal state (облако Supabase + локальный фоллбэк)
+  // Journal state
   const [journal, setJournal] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem(JOURNAL_STORAGE_KEY) || '[]')
@@ -172,8 +176,9 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark)
+    document.documentElement.style.backgroundColor = isDark ? '#120f17' : '#faf7f5'
     const metaTheme = document.querySelector('meta[name="theme-color"]')
-    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#120f17' : '#7c3aed')
+    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#120f17' : '#faf7f5')
     try {
       localStorage.setItem('aray_theme', themeMode)
     } catch {}
@@ -183,22 +188,22 @@ export default function App() {
     () => ({
       appBg: isDark ? 'bg-[#120f17] text-[#f3eff8]' : 'bg-[#faf7f5] text-stone-800',
       card: isDark
-        ? 'bg-[#1c1724] border-[#332942] text-[#f3eff8]'
-        : 'bg-white border-stone-100 text-stone-800',
+        ? 'bg-[#1c1724]/95 border-[#332942] text-[#f3eff8]'
+        : 'bg-white/95 border-stone-100 text-stone-800',
       cardPurple: isDark
-        ? 'bg-[#1c1724] border-[#3b2d52] text-[#f3eff8]'
-        : 'bg-white border-purple-100 text-stone-800',
+        ? 'bg-[#1c1724]/95 border-[#3b2d52] text-[#f3eff8]'
+        : 'bg-white/95 border-purple-100 text-stone-800',
       subtle: isDark ? 'bg-[#262030] text-[#e5def2]' : 'bg-stone-50 text-stone-700',
       input: isDark
-        ? 'bg-[#251f30] border-[#3c314f] text-[#f3eff8] placeholder:text-[#8c81a1]'
-        : 'bg-white border-stone-200 text-stone-800 placeholder:text-stone-400',
+        ? 'bg-[#251f30]/90 border-[#3c314f] text-[#f3eff8] placeholder:text-[#8c81a1]'
+        : 'bg-white/90 border-stone-200 text-stone-800 placeholder:text-stone-400',
       muted: isDark ? 'text-[#a99fb9]' : 'text-stone-400',
       mutedSoft: isDark ? 'text-[#bfb5cf]' : 'text-stone-500',
       accentText: isDark ? 'text-purple-300' : 'text-purple-700',
       accentBadge: isDark ? 'bg-purple-950/80 text-purple-200' : 'bg-purple-50 text-purple-700',
       nav: isDark
-        ? 'bg-[#17131f]/95 border-[#332942]'
-        : 'bg-white/95 border-purple-100',
+        ? 'bg-[#17131f]/85 border-[#332942]'
+        : 'bg-white/85 border-purple-100',
       sheet: isDark ? 'bg-[#1c1724] text-[#f3eff8]' : 'bg-white text-stone-800',
     }),
     [isDark]
@@ -225,7 +230,7 @@ export default function App() {
   const [showCycleModal, setShowCycleModal] = useState(false)
   const [cycleForm, setCycleForm] = useState({ start_date: todayStr, end_date: '' })
 
-  // Relax UI (HTML5 <audio> + режимы + Media Session + таймер + fade-out)
+  // Relax UI
   const [relaxCategory, setRelaxCategory] = useState('all')
   const [currentTrackIdx, setCurrentTrackIdx] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
@@ -414,9 +419,7 @@ export default function App() {
         title: currentTrack.title,
         artist: 'Релакс · Личный помощник',
         album: 'BubuApp',
-        artwork: [
-          { src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
-        ],
+        artwork: [{ src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
       })
       navigator.mediaSession.setActionHandler('play', () => {
         audioRef.current?.play().then(() => setIsPlaying(true)).catch(() => {})
@@ -431,7 +434,7 @@ export default function App() {
     } catch {}
   }, [currentTrackIdx, isPlaying, playbackMode])
 
-  // ---- Инициализация сессии ----
+  // ---- Сессия ----
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session)
@@ -443,7 +446,7 @@ export default function App() {
     return () => listener.subscription.unsubscribe()
   }, [])
 
-  // ---- Загрузка данных из Supabase ----
+  // ---- Загрузка данных ----
   useEffect(() => {
     if (!session?.user) return
     loadAllData(session.user.id)
@@ -492,7 +495,6 @@ export default function App() {
         setJournal(cloudJournal)
         writeLocalJournal(cloudJournal)
       } else {
-        // Одноразовый перенос локальных черновиков из localStorage в облако
         let localDrafts = []
         try {
           localDrafts = JSON.parse(localStorage.getItem(JOURNAL_STORAGE_KEY) || '[]')
@@ -570,7 +572,30 @@ export default function App() {
     }
   }
 
-  // ---- Расчёт вахты 21/21 ----
+  const handlePinToggle = async () => {
+    if (settings.pin_enabled) {
+      await saveSettings({ pin_enabled: false, pin_hash: '' })
+    } else {
+      setNewPinValue('')
+      setPinSetupError('')
+      setShowPinModal(true)
+    }
+  }
+
+  const handleSaveNewPin = async (e) => {
+    e.preventDefault()
+    const clean = newPinValue.trim()
+    if (!/^\d{4}$/.test(clean)) {
+      setPinSetupError('Введите ровно 4 цифры')
+      return
+    }
+    await saveSettings({ pin_enabled: true, pin_hash: simpleHash(clean) })
+    setShowPinModal(false)
+    setNewPinValue('')
+    setPinSetupError('')
+  }
+
+  // ---- Вахта 21/21 ----
   const getWorkStatus = (dateStr) => {
     if (overrides[dateStr]) {
       return {
@@ -590,7 +615,7 @@ export default function App() {
     }
   }
 
-  // ---- Расчёт и CRUD цикла ----
+  // ---- Цикл ----
   const avgCycleLen = useMemo(() => {
     if (cycles.length < 2) return 28
     const diffs = []
@@ -703,7 +728,7 @@ export default function App() {
     }
   }
 
-  // ---- Переопределение смены и сброс ----
+  // ---- Переопределение смены ----
   const toggleDayOverride = async (dateStr, newStatus) => {
     const userId = session.user.id
     const row = {
@@ -831,7 +856,7 @@ export default function App() {
     if (editingTask?.id === taskId) setEditingTask(null)
   }
 
-  // ---- Дневник / Заметки (Supabase + локальный фоллбэк) ----
+  // ---- Дневник ----
   const openNewNoteModal = () => {
     setEditingNote(null)
     setNoteForm({
@@ -948,7 +973,7 @@ export default function App() {
     if (error) alert('Ошибка сохранения настроек: ' + error.message)
   }
 
-  // ---- Экспорт JSON и ICS ----
+  // ---- Экспорт ----
   const exportJSON = () => {
     const payload = {
       exported_at: new Date().toISOString(),
@@ -987,7 +1012,7 @@ export default function App() {
     a.click()
   }
 
-  // ---- Сводка за текущий месяц ----
+  // ---- Сводка ----
   const monthHours = useMemo(() => {
     const now = new Date()
     const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
@@ -1004,6 +1029,7 @@ export default function App() {
   const todayTasks = tasks.filter((t) => t.due_date === todayStr)
   const doneCount = tasks.filter((t) => t.status === 'done').length
   const overdueCount = tasks.filter((t) => t.status !== 'done' && t.due_date && t.due_date < todayStr).length
+  const greetingParts = getTimeGreetingParts(settings.display_name)
 
   if (authLoading) {
     return (
@@ -1015,16 +1041,35 @@ export default function App() {
 
   if (!session) {
     return (
-      <div
-        className={`min-h-screen flex flex-col items-center justify-center px-6 ${
-          isDark
-            ? 'bg-gradient-to-b from-[#231936] via-[#120f17] to-[#120f17]'
-            : 'bg-gradient-to-b from-purple-50 via-[#faf7f5] to-[#faf7f5]'
-        }`}
-      >
-        <div className={`w-full max-w-sm rounded-3xl p-7 shadow-sm border ${ui.cardPurple}`}>
-          <div className="w-12 h-12 rounded-2xl bg-purple-600 text-white flex items-center justify-center mb-4">
-            <Sparkles className="w-6 h-6" />
+      <div className={`min-h-screen relative overflow-hidden flex flex-col items-center justify-center px-6 ${ui.appBg}`}>
+        {/* Полноэкранный анимированный пушистик на фоне */}
+        <img
+          src="/avatar-bubu.png"
+          alt=""
+          aria-hidden="true"
+          onError={(e) => {
+            e.currentTarget.style.display = 'none'
+          }}
+          className="fixed inset-0 w-full h-full object-cover bubu-bg-motion pointer-events-none select-none opacity-65"
+        />
+        <div
+          className={`fixed inset-0 pointer-events-none ${
+            isDark
+              ? 'bg-gradient-to-b from-[#120f17]/55 via-[#120f17]/75 to-[#120f17]/95'
+              : 'bg-gradient-to-b from-[#faf7f5]/45 via-[#faf7f5]/75 to-[#faf7f5]/95'
+          }`}
+        />
+
+        <div className={`relative z-10 w-full max-w-sm rounded-3xl p-7 shadow-xl border backdrop-blur-xl ${ui.cardPurple}`}>
+          <div className="flex items-center justify-between mb-4">
+            <div className="w-12 h-12 rounded-2xl bg-purple-600 text-white flex items-center justify-center">
+              <Sparkles className="w-6 h-6" />
+            </div>
+            <img
+              src="/avatar-bubu.png"
+              alt="Bubu"
+              className="w-14 h-14 rounded-2xl object-cover border border-purple-300/40 bubu-float"
+            />
           </div>
           <h1 className="text-2xl font-bold">Привет, Bubu 💜</h1>
           <p className={`text-sm mt-1 mb-6 ${ui.mutedSoft}`}>
@@ -1076,15 +1121,16 @@ export default function App() {
 
   if (isLocked) {
     return (
-      <div
-        className={`min-h-screen flex flex-col items-center justify-center px-6 ${
-          isDark
-            ? 'bg-gradient-to-b from-[#231936] to-[#120f17]'
-            : 'bg-gradient-to-b from-purple-100/60 to-[#faf7f5]'
-        }`}
-      >
-        <div className="w-12 h-12 rounded-2xl bg-purple-600 text-white flex items-center justify-center mb-4">
-          <Lock className="w-6 h-6" />
+      <div className={`min-h-screen flex flex-col items-center justify-center px-6 ${ui.appBg}`}>
+        <div className="relative mb-4">
+          <img
+            src="/avatar-bubu.png"
+            alt="Bubu"
+            className="w-20 h-20 rounded-3xl object-cover border border-purple-300/40 bubu-float"
+          />
+          <span className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-purple-600 text-white flex items-center justify-center shadow">
+            <Lock className="w-3.5 h-3.5" />
+          </span>
         </div>
         <h2 className="text-xl font-bold">Привет, {settings.display_name}</h2>
         <p className={`text-sm mt-1 mb-6 ${ui.mutedSoft}`}>Введите 4-значный PIN-код</p>
@@ -1122,7 +1168,7 @@ export default function App() {
     )
   }
 
-  // ---- Сетка календаря ----
+  // ---- Календарь ----
   const year = calMonth.getFullYear()
   const month = calMonth.getMonth()
   const firstDay = new Date(year, month, 1)
@@ -1132,7 +1178,7 @@ export default function App() {
   for (let i = 0; i < startOffset; i++) calCells.push(null)
   for (let d = 1; d <= daysCount; d++) calCells.push(toISO(new Date(year, month, d)))
 
-  // ---- Фильтрация задач ----
+  // ---- Фильтры задач ----
   const filteredTasks = tasks.filter((t) => {
     if (taskFilter === 'today') return t.status !== 'done' && t.due_date === todayStr
     if (taskFilter === 'deadlines') return t.status !== 'done' && t.is_deadline
@@ -1147,7 +1193,7 @@ export default function App() {
   const showMiniPlayer = (isPlaying || remainingSec > 0) && tab !== 'relax'
 
   return (
-    <div className={`min-h-screen ${showMiniPlayer ? 'pb-40' : 'pb-24'} max-w-md mx-auto relative transition-colors ${ui.appBg}`}>
+    <div className={`min-h-screen ${showMiniPlayer ? 'pb-40' : 'pb-24'} max-w-md mx-auto relative transition-colors bg-transparent`}>
       <audio
         ref={audioRef}
         playsInline
@@ -1157,31 +1203,43 @@ export default function App() {
         onPlay={() => setIsPlaying(true)}
       />
 
-      {/* Шапка с живой аватаркой и приветствием по времени суток */}
+      {/* Шапка: увеличенный «живой» пушистик + аккуратный заголовок и вопрос */}
       <header className="px-5 pt-6 pb-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <img
-            src="/avatar-bubu.png"
-            alt="Bubu"
-            onError={(e) => {
-              e.currentTarget.style.display = 'none'
-            }}
-            className={`w-12 h-12 rounded-2xl object-cover border border-purple-200/40 shrink-0 active:scale-95 transition-transform ${
-              isPlaying ? 'bubu-listening' : 'bubu-float'
-            }`}
-          />
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="relative shrink-0">
+            <img
+              src="/avatar-bubu.png"
+              alt="Bubu"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none'
+              }}
+              className={`w-16 h-16 rounded-2xl object-cover border border-purple-300/40 active:scale-95 transition-transform ${
+                isPlaying ? 'bubu-listening' : 'bubu-float'
+              }`}
+            />
+            <span
+              className={`pointer-events-none absolute -bottom-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center shadow ${
+                isDark ? 'bg-[#1c1724] text-rose-400 border border-[#3b2d52]' : 'bg-white text-rose-500 border border-purple-100'
+              } bubu-heart-glow`}
+            >
+              <Heart className="w-3 h-3 fill-current" />
+            </span>
+          </div>
           <div className="min-w-0">
-            <p className={`text-xs font-medium ${ui.accentText}`}>Личный помощник</p>
-            <h1 className="text-lg font-bold tracking-tight leading-snug">
-              {getTimeGreeting(settings.display_name)}
+            <p className={`text-[11px] font-medium ${ui.accentText}`}>Личный помощник</p>
+            <h1 className="text-lg font-bold tracking-tight leading-tight truncate">
+              {greetingParts.title}
             </h1>
+            <p className={`text-xs mt-0.5 ${ui.mutedSoft}`}>
+              {greetingParts.subtitle}
+            </p>
           </div>
         </div>
         {dataLoading && <span className={`text-xs shrink-0 ${ui.muted}`}>Обновление…</span>}
       </header>
 
       <main className="px-4 space-y-4">
-        {/* ВКЛАДКА: СЕГОДНЯ */}
+        {/* СЕГОДНЯ */}
         {tab === 'today' && (
           <>
             <div className="bg-gradient-to-br from-purple-600 to-violet-500 text-white rounded-3xl p-5 shadow-sm">
@@ -1286,7 +1344,7 @@ export default function App() {
           </>
         )}
 
-        {/* ВКЛАДКА: КАЛЕНДАРЬ */}
+        {/* КАЛЕНДАРЬ */}
         {tab === 'calendar' && (
           <div className={`rounded-3xl p-4 border shadow-sm ${ui.cardPurple}`}>
             <div className="flex items-center justify-between mb-4">
@@ -1365,10 +1423,10 @@ export default function App() {
           </div>
         )}
 
-        {/* ВКЛАДКА: ЗАДАЧИ */}
+        {/* ЗАДАЧИ */}
         {tab === 'tasks' && (
           <div className="space-y-3">
-            <div className="flex gap-2 overflow-x-auto pb-1">
+            <div className="flex flex-wrap gap-2">
               {[
                 ['today', 'Сегодня'],
                 ['all', 'Все'],
@@ -1378,7 +1436,7 @@ export default function App() {
                 <button
                   key={id}
                   onClick={() => setTaskFilter(id)}
-                  className={`px-4 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap ${
+                  className={`px-3.5 py-2 rounded-2xl text-xs font-semibold ${
                     taskFilter === id ? 'bg-purple-600 text-white' : `border ${ui.card}`
                   }`}
                 >
@@ -1454,22 +1512,26 @@ export default function App() {
           </div>
         )}
 
-        {/* ВКЛАДКА: ДНЕВНИК */}
+        {/* ДНЕВНИК */}
         {tab === 'journal' && (
           <div className="space-y-3">
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {JOURNAL_CATEGORIES.map(({ id, label }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setJournalFilter(id)}
-                  className={`px-4 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap ${
-                    journalFilter === id ? 'bg-purple-600 text-white' : `border ${ui.card}`
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className={`rounded-3xl p-3 border ${ui.cardPurple}`}>
+              <div className="flex flex-wrap gap-1.5">
+                {JOURNAL_CATEGORIES.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setJournalFilter(id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                      journalFilter === id
+                        ? 'bg-purple-600 text-white shadow-sm'
+                        : `${ui.subtle} hover:opacity-90`
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -1538,7 +1600,7 @@ export default function App() {
           </div>
         )}
 
-        {/* ВКЛАДКА: РЕЛАКС */}
+        {/* РЕЛАКС */}
         {tab === 'relax' && (
           <div className="space-y-4">
             <div
@@ -1660,7 +1722,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {[
                 ['all', 'Все'],
                 ['music', 'Музыка'],
@@ -1722,7 +1784,7 @@ export default function App() {
           </div>
         )}
 
-        {/* ВКЛАДКА: СВОДКА И НАСТРОЙКИ */}
+        {/* СВОДКА И НАСТРОЙКИ */}
         {tab === 'settings' && (
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-2">
@@ -1842,19 +1904,23 @@ export default function App() {
             <div className={`rounded-3xl p-5 border space-y-3 ${ui.card}`}>
               <h3 className="font-semibold text-sm">Защита и резервные копии</h3>
               <button
-                onClick={() => {
-                  const pin = prompt('Введите новый 4-значный PIN-код (оставьте пустым, чтобы выключить):')
-                  if (pin === null) return
-                  if (!pin.trim()) saveSettings({ pin_enabled: false, pin_hash: '' })
-                  else if (/^\d{4}$/.test(pin.trim())) saveSettings({ pin_enabled: true, pin_hash: simpleHash(pin.trim()) })
-                  else alert('Нужно ровно 4 цифры')
-                }}
-                className={`w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-medium ${ui.accentBadge}`}
+                type="button"
+                onClick={handlePinToggle}
+                className={`w-full flex items-center justify-between px-4 py-3.5 rounded-2xl text-sm font-medium ${ui.subtle}`}
               >
-                <span className="flex items-center gap-2">
-                  <Lock className="w-4 h-4" /> PIN-код при входе
+                <span className="flex items-center gap-2.5">
+                  <Lock className={`w-4 h-4 ${ui.accentText}`} />
+                  <span>PIN-код при входе</span>
                 </span>
-                <span className="text-xs">{settings.pin_enabled ? 'Вкл' : 'Выкл'}</span>
+                <span
+                  role="switch"
+                  aria-checked={!!settings.pin_enabled}
+                  className={`w-12 h-7 rounded-full p-1 transition-colors flex items-center ${
+                    settings.pin_enabled ? 'bg-purple-600 justify-end' : isDark ? 'bg-[#3c314f] justify-start' : 'bg-stone-300 justify-start'
+                  }`}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+                </span>
               </button>
 
               <button
@@ -1882,7 +1948,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Компактный мини-плеер над нижней навигацией */}
+      {/* Мини-плеер */}
       {showMiniPlayer && (
         <div className="fixed bottom-[76px] inset-x-0 max-w-md mx-auto px-3 z-30">
           <div className={`rounded-2xl px-3.5 py-2.5 border shadow-lg flex items-center gap-3 backdrop-blur ${ui.cardPurple}`}>
@@ -1960,6 +2026,45 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {/* Модалка установки PIN-кода */}
+      {showPinModal && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-end justify-center z-50"
+          onClick={() => setShowPinModal(false)}
+        >
+          <form
+            onSubmit={handleSaveNewPin}
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md rounded-t-3xl p-5 space-y-3 ${ui.sheet}`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold">Установить PIN-код</h3>
+              <button type="button" onClick={() => setShowPinModal(false)}>
+                <X className={`w-5 h-5 ${ui.muted}`} />
+              </button>
+            </div>
+            <p className={`text-xs ${ui.mutedSoft}`}>Введите 4 цифры для защиты входа в приложение.</p>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              autoFocus
+              placeholder="••••"
+              value={newPinValue}
+              onChange={(e) => {
+                setNewPinValue(e.target.value.replace(/\D/g, '').slice(0, 4))
+                setPinSetupError('')
+              }}
+              className={`w-full rounded-2xl border px-4 py-3 text-center text-xl tracking-[0.5em] ${ui.input}`}
+            />
+            {pinSetupError && <p className="text-xs text-rose-500">{pinSetupError}</p>}
+            <button type="submit" className="w-full py-3 rounded-2xl bg-purple-600 text-white font-semibold text-sm">
+              Включить PIN-код
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* Шторка дня в календаре */}
       {selectedDay && (
@@ -2135,7 +2240,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Модалка добавления / редактирования записи дневника */}
+      {/* Модалка дневника */}
       {showJournalModal && (
         <div
           className="fixed inset-0 bg-black/50 flex items-end justify-center z-50"
@@ -2204,7 +2309,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Модалка добавления / редактирования цикла */}
+      {/* Модалка цикла */}
       {showCycleModal && (
         <div
           className="fixed inset-0 bg-black/50 flex items-end justify-center z-50"
