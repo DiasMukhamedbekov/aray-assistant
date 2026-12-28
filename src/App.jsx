@@ -96,6 +96,38 @@ const getTimeGreetingParts = (name) => {
   return { title: `Доброй ночи, ${cleanName}!`, subtitle: 'Готовишься ко сну?' }
 }
 
+function BubuPerchMascot({ isDark }) {
+  return (
+    <div className="flex flex-col items-center -mb-5 relative z-20 select-none pointer-events-none">
+      <div className="relative flex items-end">
+        <div className="relative bubu-float">
+          <img
+            src="/avatar-bubu.png"
+            alt="Bubu"
+            className={`w-20 h-20 rounded-3xl object-cover border-2 shadow-lg ${
+              isDark ? 'border-[#5a4382] bg-[#1c1724]' : 'border-purple-200 bg-white'
+            }`}
+          />
+          {/* Анимированная машущая лапка на верхнем крае рамки */}
+          <svg
+            viewBox="0 0 44 44"
+            className="w-9 h-9 -ml-2 mb-1 bubu-wave drop-shadow"
+            aria-hidden="true"
+          >
+            <path
+              d="M12 34 C9 25, 11 14, 15 11 C18 9, 20 13, 19 19 C21 12, 24 9, 27 11 C29 13, 28 20, 26 24 C29 19, 33 18, 35 21 C36 24, 33 32, 27 37 C22 41, 15 40, 12 34 Z"
+              fill={isDark ? '#60a5fa' : '#3b82f6'}
+              stroke={isDark ? '#1c1724' : '#ffffff'}
+              strokeWidth="2.5"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
   const [session, setSession] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
@@ -175,8 +207,11 @@ export default function App() {
   const isDark = themeMode === 'dark' || (themeMode === 'system' && systemDark)
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark)
-    document.documentElement.style.backgroundColor = isDark ? '#120f17' : '#faf7f5'
+    const root = document.documentElement
+    root.classList.toggle('dark', isDark)
+    root.style.backgroundColor = isDark ? '#120f17' : '#faf7f5'
+    document.body.style.backgroundColor = isDark ? '#120f17' : '#faf7f5'
+    document.body.style.color = isDark ? '#f3eff8' : '#292524'
     const metaTheme = document.querySelector('meta[name="theme-color"]')
     if (metaTheme) metaTheme.setAttribute('content', isDark ? '#120f17' : '#faf7f5')
     try {
@@ -188,22 +223,22 @@ export default function App() {
     () => ({
       appBg: isDark ? 'bg-[#120f17] text-[#f3eff8]' : 'bg-[#faf7f5] text-stone-800',
       card: isDark
-        ? 'bg-[#1c1724]/95 border-[#332942] text-[#f3eff8]'
-        : 'bg-white/95 border-stone-100 text-stone-800',
+        ? 'bg-[#1c1724] border-[#332942] text-[#f3eff8]'
+        : 'bg-white border-stone-100 text-stone-800',
       cardPurple: isDark
-        ? 'bg-[#1c1724]/95 border-[#3b2d52] text-[#f3eff8]'
-        : 'bg-white/95 border-purple-100 text-stone-800',
+        ? 'bg-[#1c1724] border-[#3b2d52] text-[#f3eff8]'
+        : 'bg-white border-purple-100 text-stone-800',
       subtle: isDark ? 'bg-[#262030] text-[#e5def2]' : 'bg-stone-50 text-stone-700',
       input: isDark
-        ? 'bg-[#251f30]/90 border-[#3c314f] text-[#f3eff8] placeholder:text-[#8c81a1]'
-        : 'bg-white/90 border-stone-200 text-stone-800 placeholder:text-stone-400',
+        ? 'bg-[#251f30] border-[#3c314f] text-[#f3eff8] placeholder:text-[#8c81a1]'
+        : 'bg-white border-stone-200 text-stone-800 placeholder:text-stone-400',
       muted: isDark ? 'text-[#a99fb9]' : 'text-stone-400',
       mutedSoft: isDark ? 'text-[#bfb5cf]' : 'text-stone-500',
       accentText: isDark ? 'text-purple-300' : 'text-purple-700',
       accentBadge: isDark ? 'bg-purple-950/80 text-purple-200' : 'bg-purple-50 text-purple-700',
       nav: isDark
-        ? 'bg-[#17131f]/85 border-[#332942]'
-        : 'bg-white/85 border-purple-100',
+        ? 'bg-[#17131f]/95 border-[#332942]'
+        : 'bg-white/95 border-purple-100',
       sheet: isDark ? 'bg-[#1c1724] text-[#f3eff8]' : 'bg-white text-stone-800',
     }),
     [isDark]
@@ -1041,79 +1076,62 @@ export default function App() {
 
   if (!session) {
     return (
-      <div className={`min-h-screen relative overflow-hidden flex flex-col items-center justify-center px-6 ${ui.appBg}`}>
-        {/* Полноэкранный анимированный пушистик на фоне */}
-        <img
-          src="/avatar-bubu.png"
-          alt=""
-          aria-hidden="true"
-          onError={(e) => {
-            e.currentTarget.style.display = 'none'
-          }}
-          className="fixed inset-0 w-full h-full object-cover bubu-bg-motion pointer-events-none select-none opacity-65"
-        />
-        <div
-          className={`fixed inset-0 pointer-events-none ${
-            isDark
-              ? 'bg-gradient-to-b from-[#120f17]/55 via-[#120f17]/75 to-[#120f17]/95'
-              : 'bg-gradient-to-b from-[#faf7f5]/45 via-[#faf7f5]/75 to-[#faf7f5]/95'
-          }`}
-        />
+      <div className={`min-h-screen flex flex-col items-center justify-center px-6 ${ui.appBg}`}>
+        <div className="w-full max-w-sm flex flex-col items-center">
+          <BubuPerchMascot isDark={isDark} />
 
-        <div className={`relative z-10 w-full max-w-sm rounded-3xl p-7 shadow-xl border backdrop-blur-xl ${ui.cardPurple}`}>
-          <div className="flex items-center justify-between mb-4">
-            <div className="w-12 h-12 rounded-2xl bg-purple-600 text-white flex items-center justify-center">
-              <Sparkles className="w-6 h-6" />
+          <div className={`w-full rounded-3xl pt-8 px-7 pb-7 shadow-xl border ${ui.cardPurple}`}>
+            <div className="flex items-center justify-between mb-3">
+              <div className="w-10 h-10 rounded-2xl bg-purple-600 text-white flex items-center justify-center">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <span className={`text-xs font-medium ${ui.muted}`}>BubuApp</span>
             </div>
-            <img
-              src="/avatar-bubu.png"
-              alt="Bubu"
-              className="w-14 h-14 rounded-2xl object-cover border border-purple-300/40 bubu-float"
-            />
-          </div>
-          <h1 className="text-2xl font-bold">Привет, Bubu 💜</h1>
-          <p className={`text-sm mt-1 mb-6 ${ui.mutedSoft}`}>
-            {isSignUp ? 'Создайте личный аккаунт' : 'Войдите, чтобы открыть календарь и задачи'}
-          </p>
 
-          <form onSubmit={handleAuth} className="space-y-3">
-            <input
-              type="email"
-              required
-              placeholder="Почта (email)"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className={`w-full rounded-2xl border px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400 ${ui.input}`}
-            />
-            <input
-              type="password"
-              required
-              minLength={6}
-              placeholder="Пароль"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className={`w-full rounded-2xl border px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400 ${ui.input}`}
-            />
-            {authError && <p className="text-xs text-rose-500">{authError}</p>}
-            {authMsg && <p className="text-xs text-emerald-500">{authMsg}</p>}
+            <h1 className="text-2xl font-bold">Привет, Bubu 💜</h1>
+            <p className={`text-sm mt-1 mb-5 ${ui.mutedSoft}`}>
+              {isSignUp ? 'Создайте личный аккаунт' : 'Войдите, чтобы открыть календарь и задачи'}
+            </p>
+
+            <form onSubmit={handleAuth} className="space-y-3">
+              <input
+                type="email"
+                required
+                placeholder="Почта (email)"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={`w-full rounded-2xl border px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400 ${ui.input}`}
+              />
+              <input
+                type="password"
+                required
+                minLength={6}
+                placeholder="Пароль"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={`w-full rounded-2xl border px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-400 ${ui.input}`}
+              />
+              {authError && <p className="text-xs text-rose-500">{authError}</p>}
+              {authMsg && <p className="text-xs text-emerald-500">{authMsg}</p>}
+              <button
+                type="submit"
+                className="w-full rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-semibold py-3.5 text-sm transition"
+              >
+                {isSignUp ? 'Создать аккаунт' : 'Войти'}
+              </button>
+            </form>
+
             <button
-              type="submit"
-              className="w-full rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-semibold py-3.5 text-sm transition"
+              onClick={() => {
+                setIsSignUp(!isSignUp)
+                setAuthError('')
+                setAuthMsg('')
+              }}
+              className={`w-full text-center text-xs font-medium mt-4 ${ui.accentText}`}
             >
-              {isSignUp ? 'Создать аккаунт' : 'Войти'}
+              {isSignUp ? 'Уже есть аккаунт? Войти' : 'Первый раз? Создать аккаунт'}
             </button>
-          </form>
-
-          <button
-            onClick={() => {
-              setIsSignUp(!isSignUp)
-              setAuthError('')
-              setAuthMsg('')
-            }}
-            className={`w-full text-center text-xs font-medium mt-4 ${ui.accentText}`}
-          >
-            {isSignUp ? 'Уже есть аккаунт? Войти' : 'Первый раз? Создать аккаунт'}
-          </button>
+          </div>
         </div>
       </div>
     )
@@ -1193,7 +1211,7 @@ export default function App() {
   const showMiniPlayer = (isPlaying || remainingSec > 0) && tab !== 'relax'
 
   return (
-    <div className={`min-h-screen ${showMiniPlayer ? 'pb-40' : 'pb-24'} max-w-md mx-auto relative transition-colors bg-transparent`}>
+    <div className={`min-h-screen ${showMiniPlayer ? 'pb-40' : 'pb-24'} max-w-md mx-auto relative transition-colors ${ui.appBg}`}>
       <audio
         ref={audioRef}
         playsInline
@@ -1203,7 +1221,7 @@ export default function App() {
         onPlay={() => setIsPlaying(true)}
       />
 
-      {/* Шапка: увеличенный «живой» пушистик + аккуратный заголовок и вопрос */}
+      {/* Шапка */}
       <header className="px-5 pt-6 pb-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="relative shrink-0">
@@ -1227,7 +1245,7 @@ export default function App() {
           </div>
           <div className="min-w-0">
             <p className={`text-[11px] font-medium ${ui.accentText}`}>Личный помощник</p>
-            <h1 className="text-lg font-bold tracking-tight leading-tight truncate">
+            <h1 className={`text-lg font-bold tracking-tight leading-tight truncate ${isDark ? 'text-[#f3eff8]' : 'text-stone-900'}`}>
               {greetingParts.title}
             </h1>
             <p className={`text-xs mt-0.5 ${ui.mutedSoft}`}>

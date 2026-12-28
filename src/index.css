@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --bg-app: #faf7f5;
@@ -25,53 +26,58 @@ html.dark {
   body,
   #root {
     min-height: 100%;
-    background-color: transparent;
+    background-color: var(--bg-app);
     color: var(--text-main);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif;
     -webkit-tap-highlight-color: transparent;
     font-variant-numeric: tabular-nums;
   }
-
-  body {
-    background-color: var(--bg-app);
-  }
 }
 
 @keyframes bubuAlive {
   0%, 100% {
-    transform: translateY(0) scale(1, 1) rotate(-1deg);
+    transform: translateY(0) scale(1, 1) rotate(-1.5deg);
   }
   35% {
-    transform: translateY(-4px) scale(1.03, 0.98) rotate(1.2deg);
+    transform: translateY(-5px) scale(1.03, 0.98) rotate(1.8deg);
   }
   70% {
-    transform: translateY(-1px) scale(0.99, 1.02) rotate(-0.6deg);
+    transform: translateY(-1px) scale(0.99, 1.02) rotate(-0.8deg);
   }
 }
 
-@keyframes bubuBgDrift {
+@keyframes bubuWave {
   0%, 100% {
-    transform: scale(1.06) translate3d(0, 0, 0);
+    transform: rotate(0deg);
   }
-  50% {
-    transform: scale(1.12) translate3d(0, -14px, 0);
+  20% {
+    transform: rotate(-28deg);
+  }
+  40% {
+    transform: rotate(16deg);
+  }
+  60% {
+    transform: rotate(-24deg);
+  }
+  80% {
+    transform: rotate(10deg);
   }
 }
 
 @keyframes bubuHeartBeat {
   0%, 100% {
     transform: scale(1);
-    opacity: 0.75;
+    opacity: 0.8;
   }
   50% {
-    transform: scale(1.16);
+    transform: scale(1.18);
     opacity: 1;
   }
 }
 
 @keyframes bubuPulseRing {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(168, 85, 247, 0.42);
+    box-shadow: 0 0 0 0 rgba(168, 85, 247, 0.45);
   }
   50% {
     box-shadow: 0 0 0 10px rgba(168, 85, 247, 0);
@@ -79,18 +85,19 @@ html.dark {
 }
 
 .bubu-float {
-  animation: bubuAlive 3.4s ease-in-out infinite;
+  animation: bubuAlive 3.2s ease-in-out infinite;
   transform-origin: center bottom;
 }
 
 .bubu-listening {
-  animation: bubuAlive 2.1s ease-in-out infinite, bubuPulseRing 2s ease-out infinite;
+  animation: bubuAlive 2s ease-in-out infinite, bubuPulseRing 2s ease-out infinite;
   transform-origin: center bottom;
 }
 
-.bubu-bg-motion {
-  animation: bubuBgDrift 9s ease-in-out infinite;
-  will-change: transform;
+.bubu-wave {
+  animation: bubuWave 2.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 20% 85%;
 }
 
 .bubu-heart-glow {
@@ -100,7 +107,7 @@ html.dark {
 @media (prefers-reduced-motion: reduce) {
   .bubu-float,
   .bubu-listening,
-  .bubu-bg-motion,
+  .bubu-wave,
   .bubu-heart-glow {
     animation: none;
   }
